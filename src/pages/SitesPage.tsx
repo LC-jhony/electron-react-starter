@@ -54,6 +54,7 @@ import { toneTile } from "@/components/lair/tones";
 import {
   phpVersions,
   sites as initialSites,
+  caddyVersion,
   type Site,
   type SiteEnvRow,
 } from "@/data/lair";
@@ -360,6 +361,16 @@ export function SitesPage() {
                       label="Requests today"
                       value={selected.requests.toLocaleString()}
                     />
+                  </div>
+
+                  <div className="flex items-center gap-2 rounded-xl border border-line bg-surface2 px-3.5 py-2.5 text-[12px]">
+                    <ZapIcon className="size-3.5 text-ok" />
+                    <span className="font-medium">Serving via Caddy</span>
+                    <span className="font-mono text-mute">v{caddyVersion}</span>
+                    <span className="ml-auto text-mute">
+                      {siteUrl(selected).replace(/^https?:\/\//, "")}
+                    </span>
+                    <StatusBadge tone="ok">Active</StatusBadge>
                   </div>
 
                   <Card className="p-5">

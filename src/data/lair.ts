@@ -310,6 +310,21 @@ export const services: Service[] = [
     ],
     connection: "http://127.0.0.1:9000",
   },
+  {
+    id: "caddy",
+    type: "Caddy",
+    version: "2.11.9",
+    category: "cache",
+    port: 80,
+    status: "running",
+    startedAt: Date.now() - 2_400_000,
+    stats: [
+      { label: "Sites", value: "5" },
+      { label: "Requests", value: "4.2k" },
+      { label: "Certificates", value: "4" },
+    ],
+    connection: "http://127.0.0.1:80",
+  },
 ];
 
 export const logs: LogEntry[] = [
@@ -976,3 +991,6 @@ export const nodeManagers = [
   { name: "yarn", version: "1.22.22", isDefault: false },
   { name: "bun", version: "1.3.2", isDefault: false },
 ];
+
+/** Versión de Caddy usada para servir los sitios (la gestiona devenv). */
+export const caddyVersion = "2.11.9";
