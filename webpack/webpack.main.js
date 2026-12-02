@@ -3,9 +3,12 @@ const path = require("path");
 module.exports = {
   mode: process.env.NODE_ENV === "production" ? "production" : "development",
   target: "electron-main",
-  entry: "./src/main.ts",
+  entry: {
+    bundle: "./src/main.ts",
+    preload: "./src/preload.ts",
+  },
   output: {
-    filename: "bundle.js",
+    filename: "[name].js",
     path: path.resolve(__dirname, "../dist/main"),
   },
   resolve: {

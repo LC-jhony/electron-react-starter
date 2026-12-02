@@ -1,0 +1,69 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: linux
+          - os: macos-14
+            artifact: mac
+          - os: windows-latest
+            artifact: windows
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - run: npm run build
+
+      - name: Empaquetar instalador
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: npx electron-builder --publish never
+
+      - name: Subir artefactos
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.artifact }}
+          path: |
+            build/*.exe
+            build/*.dmg
+            build/*.AppImage
+            build/*.yml
+            build/*.blockmap
+            build/latest*.yml
+          if-no-files-found: ignore
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+
+      - name: Publicar release con electron-builder
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist-artifacts
+          npx electron-builder --publish always

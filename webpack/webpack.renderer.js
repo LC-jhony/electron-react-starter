@@ -13,6 +13,9 @@ module.exports = {
   },
   resolve: {
     extensions: [".ts", ".tsx", ".js"],
+    alias: {
+      "@": path.resolve(__dirname, "../src"),
+    },
   },
   module: {
     rules: [
@@ -23,8 +26,15 @@ module.exports = {
       },
       {
         test: /\.css$/,
-        include: path.resolve(__dirname, "../src/styles"),
+        include: [
+          path.resolve(__dirname, "../src/styles"),
+          path.resolve(__dirname, "../node_modules/@fontsource-variable"),
+        ],
         use: [MiniCssExtractPlugin.loader, "css-loader", "postcss-loader"],
+      },
+      {
+        test: /\.(woff2?|ttf|otf)$/,
+        type: "asset/resource",
       },
     ],
   },
