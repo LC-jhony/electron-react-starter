@@ -53,7 +53,13 @@ export function PhpPage() {
               <FileCodeIcon data-icon="inline-start" />
               Edit php.ini
             </Button>
-            <Button onClick={() => toast.info("Version picker is not wired yet.")}>
+            <Button onClick={() => window.lair.run("devenv", ["php:install"]).then((res) => {
+              if (res.ok) {
+                toast.success("PHP version installation started.");
+              } else {
+                toast.error(`Failed: ${res.stderr || res.stderr}`);
+              }
+            })}>
               <DownloadIcon data-icon="inline-start" />
               Install version
             </Button>

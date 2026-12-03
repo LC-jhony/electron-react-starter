@@ -25,7 +25,13 @@ export function NodePage() {
         title="Node"
         description="nvm-managed runtimes for Vite, Inertia and asset pipelines."
         actions={
-          <Button onClick={() => toast.info("nvm version picker is not wired yet.")}>
+          <Button onClick={() => window.lair.run("devenv", ["node:install"]).then((res) => {
+              if (res.ok) {
+                toast.success("Node version installation started.");
+              } else {
+                toast.error(`Failed: ${res.stderr || res.stderr}`);
+              }
+            })}>
             <DownloadIcon data-icon="inline-start" />
             Install via nvm
           </Button>

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, nativeTheme, shell } from "electron";
+import { app, BrowserWindow, ipcMain, nativeTheme, shell, Tray, Menu } from "electron";
 import { autoUpdater } from "electron-updater";
 import { spawn } from "child_process";
 import fs from "fs";
@@ -155,6 +155,21 @@ function createWindow() {
   } else {
     win.loadFile(path.join(__dirname, "../renderer/index.html"));
   }
+
+  // Create system tray icon
+  const tray = new Tray(iconPath);
+  const contextMenu = Menu.buildFromTemplate([
+    { label: "Lair" },
+    { type: "separator" },
+    { label: "Mostrar", click: () => win.show() },
+    { label: "Ocultar", click: () => win.hide() },
+    { type: "separator" },
+    { label: "Buscar actualizaciones", click: () => autoUpdater.checkForUpdates() },
+    { type: "separator" },
+    { label: "Salir", click: () => app.quit() },
+  ]);
+  tray.setToolTip("Lair - Panel de control de desarrollo");
+  tray.setContextMenu(contextMenu);
 }
 
 nativeTheme.on("updated", () => {
@@ -175,6 +190,8 @@ app.whenReady().then(() => {
   createWindow();
   setupIpc();
   setupUpdater();
+
+  
 
   // En producción, comprueba actualizaciones al arrancar (después de mostrar la ventana).
   if (env !== "development") {
