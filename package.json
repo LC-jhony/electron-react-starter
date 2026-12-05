@@ -1,5 +1,6 @@
 {
   "name": "electron-react-starter",
+  "desktopName": "Lair",
   "version": "1.0.0",
   "description": "Electron + React + TypeScript + Tailwind v4, built with webpack",
   "author": "Hassan Aziz",
@@ -13,13 +14,15 @@
     "build:main": "webpack --config webpack/webpack.main.js",
     "build:renderer": "webpack --config webpack/webpack.renderer.js",
     "build": "cross-env NODE_ENV=production npm run build:main && cross-env NODE_ENV=production npm run build:renderer",
-    "package": "npm run build && electron-builder",
+    "package": "npm run sync:devenv && npm run sync:lair && npm run build && electron-builder",
     "icons": "node scripts/generate-icons.js",
-    "sync:devenv": "node scripts/sync-devenv.js"
+    "sync:devenv": "node scripts/sync-devenv.js",
+    "sync:lair": "node scripts/sync-lair.js"
   },
   "build": {
     "appId": "com.lair.app",
     "productName": "Lair",
+    "executableName": "lair",
     "directories": {
       "output": "build",
       "buildResources": "resources"
@@ -29,6 +32,12 @@
       "resources/icon.png",
       "resources/bin/**/*"
     ],
+    "extraResources": [
+      { "from": "resources/lair.desktop", "to": "lair.desktop" },
+      { "from": "resources/lair.svg", "to": "lair.svg" },
+      { "from": "resources/logo-dark.svg", "to": "logo-dark.svg" },
+      { "from": "resources/logo-light.svg", "to": "logo-light.svg" }
+    ],
     "win": {
       "target": "nsis"
     },
@@ -36,7 +45,9 @@
       "target": "dmg"
     },
     "linux": {
-      "target": "AppImage"
+      "target": "AppImage",
+      "syncDesktopName": true,
+      "category": "Development"
     },
     "publish": {
       "provider": "github",

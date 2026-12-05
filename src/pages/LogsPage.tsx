@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { ArrowDownToLineIcon, PauseIcon, PlayIcon, SearchIcon, Trash2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import {
 import { PageHeader } from "@/components/lair/PageHeader";
 import { StatTile } from "@/components/lair/StatTile";
 import { StatusPill } from "@/components/lair/StatusBadge";
-import { logs as initialLogs, sites, type LogEntry, type LogLevel } from "@/data/lair";
+import type { LogLevel } from "@/data/lair";
 import { cn } from "@/lib/utils";
 
 const LEVELS = [
@@ -35,26 +35,42 @@ const LEVEL_COLOR: Record<LogLevel, string> = {
   error: "#F87171",
 };
 
-const PROJECT_LABELS = Object.fromEntries(
-  [["all", "All projects"], ...sites.map((site) => [site.name, site.name])] as const,
-);
+
 
 export function LogsPage() {
-  const [entries, setEntries] = useState<LogEntry[]>(initialLogs);
+  const [entries, setEntries] = useState<LairRuntimeEvent[]>([]);
   const [level, setLevel] = useState<LevelFilter>("all");
   const [project, setProject] = useState<string>("all");
   const [query, setQuery] = useState("");
   const [live, setLive] = useState(true);
   const [expanded, setExpanded] = useState<string | null>(null);
 
+  const refresh = async () => setEntries(await window.lair.runtime.events("log"));
+
+  useEffect(() => {
+    void refresh();
+    if (!live) return;
+    const timer = window.setInterval(() => void refresh(), 1500);
+    return () => window.clearInterval(timer);
+  }, [live]);
+
+  const PROJECT_LABELS = useMemo<Record<string, string>>(
+    () =>
+      Object.fromEntries([
+        ["all", "All projects"],
+        ...[...new Set(entries.map((entry) => entry.source))].map((name) => [name, name]),
+      ]),
+    [entries],
+  );
+
   const filtered = useMemo(
     () =>
       entries.filter(
         (entry) =>
           (level === "all" || entry.level === level) &&
-          (project === "all" || entry.project === project) &&
+          (project === "all" || entry.source === project) &&
           (!query.trim() ||
-            entry.message.toLowerCase().includes(query.trim().toLowerCase())),
+            entry.summary.toLowerCase().includes(query.trim().toLowerCase())),
       ),
     [entries, level, project, query],
   );
@@ -81,8 +97,10 @@ export function LogsPage() {
             <Button
               variant="outline"
               onClick={() => {
-                setEntries([]);
-                toast.warning("Log cleared.");
+                void window.lair.runtime.clear("log").then(() => {
+                  setEntries([]);
+                  toast.warning("Log cleared.");
+                });
               }}
             >
               <Trash2Icon data-icon="inline-start" />
@@ -98,7 +116,7 @@ export function LogsPage() {
         <StatTile label="Warnings" value={String(warnings)} />
         <StatTile
           label="Projects"
-          value={String(new Set(entries.map((entry) => entry.project)).size)}
+          value={String(new Set(entries.map((entry) => entry.source)).size)}
         />
       </div>
 
@@ -124,18 +142,26 @@ export function LogsPage() {
           <SelectContent>
             <SelectGroup>
               <SelectItem value="all">All projects</SelectItem>
-              {sites.map((site) => (
-                <SelectItem key={site.id} value={site.name}>
-                  {site.name}
-                </SelectItem>
-              ))}
+              {Object.entries(PROJECT_LABELS)
+                .filter(([value]) => value !== "all")
+                .map(([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
             </SelectGroup>
           </SelectContent>
         </Select>
         <Button
           variant="ghost"
           size="sm"
-          onClick={() => toast.info("Follow tail is always on in this build.")}
+          onClick={() => {
+            setLive(true);
+            setLevel("all");
+            setProject("all");
+            setQuery("");
+            toast.success("Following tail.");
+          }}
           className="rounded-full border border-coral-500/40 bg-coral-500/10 text-accent-fg"
         >
           <ArrowDownToLineIcon data-icon="inline-start" />
@@ -163,7 +189,7 @@ export function LogsPage() {
         <div className="flex items-center gap-2 border-b border-line bg-surface2 px-4 py-2.5">
           <span className="size-1.5 rounded-full bg-bad pulse-dot" />
           <span className="truncate font-mono text-[12px] font-semibold">
-            tail -f storage/logs/laravel.log
+            lair://runtime · terminal · caddy · smtp
           </span>
           <span className="ml-auto shrink-0 font-mono text-[11px] text-mute">
             {filtered.length} of {entries.length} lines
@@ -185,7 +211,7 @@ export function LogsPage() {
                 <div key={entry.id}>
                   <button
                     type="button"
-                    disabled={!entry.trace}
+                    disabled={!entry.detail}
                     onClick={() => setExpanded(open ? null : entry.id)}
                     className="flex w-full gap-2.5 rounded px-1 text-left hover:bg-white/[0.04]"
                   >
@@ -202,13 +228,13 @@ export function LogsPage() {
                       className="hidden shrink-0 sm:inline"
                       style={{ color: "#A78BFA" }}
                     >
-                      {entry.project}
+                      {entry.source}
                     </span>
                     <span className="flex-1 break-all" style={{ color: "#E8E6EE" }}>
-                      {entry.message}
+                      {entry.summary}
                     </span>
                   </button>
-                  {open && entry.trace ? (
+                  {open && entry.detail ? (
                     <pre
                       className="my-1 ml-[74px] rounded p-2.5 text-[10.5px] leading-relaxed whitespace-pre-wrap"
                       style={{
@@ -217,7 +243,7 @@ export function LogsPage() {
                         border: "1px solid #33262A",
                       }}
                     >
-                      {entry.trace}
+                      {entry.detail}
                     </pre>
                   ) : null}
                 </div>

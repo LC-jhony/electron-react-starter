@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   BugIcon,
@@ -52,11 +52,10 @@ import { StatusBadge, StatusPill } from "@/components/lair/StatusBadge";
 import { frameworkMeta } from "@/components/lair/framework";
 import { toneTile } from "@/components/lair/tones";
 import {
-  phpVersions,
-  sites as initialSites,
   caddyVersion,
   type Site,
   type SiteEnvRow,
+  type Workspace,
 } from "@/data/lair";
 import { cn } from "@/lib/utils";
 
@@ -112,13 +111,28 @@ function FeatureRow({
   );
 }
 
-export function SitesPage() {
-  const [sitesList, setSitesList] = useState<Site[]>(initialSites);
+export function SitesPage({
+  onOpenTerminal,
+  onNewSite,
+}: {
+  onOpenTerminal?: (site: string) => void;
+  onNewSite?: () => void;
+}) {
+  const [sitesList, setSitesList] = useState<Site[]>([]);
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<FilterId>("all");
   const [sort, setSort] = useState<keyof typeof SORT_LABELS>("custom");
-  const [selectedId, setSelectedId] = useState(initialSites[0].id);
+  const [selectedId, setSelectedId] = useState("");
   const [tab, setTab] = useState("overview");
+
+
+  useEffect(() => {
+    void window.lair.settings.read().then((stored) => {
+      if (Array.isArray(stored.sites) && stored.sites.length > 0) {
+        setSitesList(stored.sites as Site[]);
+      }
+    });
+  }, []);
 
   const filtered = useMemo(() => {
     let list = [...sitesList];
@@ -145,10 +159,100 @@ export function SitesPage() {
 
   const selected = sitesList.find((site) => site.id === selectedId) ?? null;
 
+  const persistSites = (next: Site[]) => {
+    setSitesList(next);
+    void window.lair.settings.write({ sites: next });
+  };
+
+  const linkFolder = async () => {
+    const picked = await window.lair.pickFolder();
+    if (!picked.ok || !picked.path) {
+      toast.info("Selection cancelled.");
+      return;
+    }
+    const name = picked.path.split(/[\\/]/).filter(Boolean).pop() ?? "site";
+    if (sitesList.some((item) => item.name === name)) {
+      toast.info(`${name} is already linked.`);
+      return;
+    }
+    const site: Site = {
+      id: `s${Date.now()}`,
+      name,
+      path: picked.path,
+      framework: picked.laravel
+        ? "Laravel 12"
+        : picked.wordpress
+          ? "WordPress"
+          : picked.node
+            ? "Node"
+            : "Static",
+      php: "8.4.14",
+      node: "22.21.1",
+      https: false,
+      xdebug: false,
+      mail: false,
+      branch: "main",
+      requests: 0,
+      addedAt: Date.now(),
+      env: [],
+      workspaces: [],
+    };
+    persistSites([...sitesList, site]);
+    setSelectedId(site.id);
+    toast.success(`${name} vinculado.`);
+  };
+
   const updateSite = (id: string, patch: Partial<Site>) => {
-    setSitesList((prev) =>
-      prev.map((site) => (site.id === id ? { ...site, ...patch } : site)),
-    );
+    setSitesList((prev) => {
+      const next = prev.map((site) => (site.id === id ? { ...site, ...patch } : site));
+      void window.lair.settings.write({ sites: next });
+      return next;
+    });
+  };
+
+  const [caddyRunning, setCaddyRunning] = useState(false);
+  const [caddyBusy, setCaddyBusy] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    window.lair?.caddy
+      .status()
+      .then((status) => {
+        if (alive) setCaddyRunning(status.running);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const toggleCaddy = async () => {
+    setCaddyBusy(true);
+    try {
+      if (caddyRunning) {
+        await window.lair.caddy.stop();
+        setCaddyRunning(false);
+        toast.success("Caddy stopped.");
+        return;
+      }
+      const result = await window.lair.caddy.start(
+        sitesList.map((site) => ({
+          name: site.name,
+          path: site.path,
+          https: site.https,
+        })),
+      );
+      setCaddyRunning(result.ok);
+      if (result.ok) {
+        toast.success(`Caddy is serving ${sitesList.length} sites on .test.`);
+      } else {
+        toast.error(result.error ?? "Caddy could not start.");
+      }
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Caddy is unavailable.");
+    } finally {
+      setCaddyBusy(false);
+    }
   };
 
   return (
@@ -159,11 +263,11 @@ export function SitesPage() {
         description="Local projects on .test — HTTPS, isolated runtimes and Git workspaces."
         actions={
           <>
-            <Button variant="outline">
+            <Button variant="outline" onClick={() => void linkFolder()}>
               <FolderPlusIcon data-icon="inline-start" />
               Link folder
             </Button>
-            <Button onClick={() => toast.info("New site flow is not wired yet.")}>
+            <Button onClick={() => onNewSite?.()}>
               <PlusIcon data-icon="inline-start" />
               New site
             </Button>
@@ -232,9 +336,13 @@ export function SitesPage() {
                   <EmptyMedia variant="icon">
                     <SearchIcon />
                   </EmptyMedia>
-                  <EmptyTitle>No sites match</EmptyTitle>
+                  <EmptyTitle>
+                    {sitesList.length === 0 ? "No sites linked" : "No sites match"}
+                  </EmptyTitle>
                   <EmptyDescription>
-                    Try a different search term or filter.
+                    {sitesList.length === 0
+                      ? "Usa Link folder para agregar tu primer proyecto."
+                      : "Try a different search term or filter."}
                   </EmptyDescription>
                 </EmptyHeader>
               </Empty>
@@ -324,21 +432,52 @@ export function SitesPage() {
                   </button>
                 </div>
                 <div className="flex gap-1.5">
-                  <Button variant="outline" size="sm">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      void window.lair.openExternal(siteUrl(selected)).then((result) => {
+                        if (!result.ok) toast.error(result.error ?? "No se pudo abrir.");
+                      });
+                    }}
+                  >
                     <ExternalLinkIcon data-icon="inline-start" />
                     Open
                   </Button>
-                  <Button variant="outline" size="icon-sm" aria-label="Reveal in file manager">
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Reveal in file manager"
+                    onClick={() => {
+                      void window.lair.reveal(selected.path).then((result) => {
+                        if (!result.ok) toast.error(result.error ?? "No se pudo abrir.");
+                      });
+                    }}
+                  >
                     <FolderIcon />
                   </Button>
-                  <Button variant="outline" size="icon-sm" aria-label="Open terminal here">
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="Open terminal here"
+                    onClick={() => {
+                      onOpenTerminal?.(selected.name);
+                      toast.info(`Terminal: ${selected.name}.`);
+                    }}
+                  >
                     <TerminalIcon />
                   </Button>
                   <Button
                     variant="destructive"
                     size="icon-sm"
                     aria-label="Unlink site"
-                    onClick={() => toast.warning(`${selected.name} was not unlinked.`)}
+                    onClick={() => {
+                      if (!window.confirm(`Desvincular ${selected.name}?`)) return;
+                      const next = sitesList.filter((item) => item.id !== selected.id);
+                      persistSites(next);
+                      setSelectedId(next[0]?.id ?? "");
+                      toast.warning(`${selected.name} unlinked.`);
+                    }}
                   >
                     <Trash2Icon />
                   </Button>
@@ -363,14 +502,28 @@ export function SitesPage() {
                     />
                   </div>
 
-                  <div className="flex items-center gap-2 rounded-xl border border-line bg-surface2 px-3.5 py-2.5 text-[12px]">
-                    <ZapIcon className="size-3.5 text-ok" />
-                    <span className="font-medium">Serving via Caddy</span>
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface2 px-3.5 py-2.5 text-[12px]">
+                    <ZapIcon
+                      className={cn("size-3.5", caddyRunning ? "text-ok" : "text-mute")}
+                    />
+                    <span className="font-medium">
+                      {caddyRunning ? "Serving via Caddy" : "Caddy stopped"}
+                    </span>
                     <span className="font-mono text-mute">v{caddyVersion}</span>
                     <span className="ml-auto text-mute">
                       {siteUrl(selected).replace(/^https?:\/\//, "")}
                     </span>
-                    <StatusBadge tone="ok">Active</StatusBadge>
+                    <StatusBadge tone={caddyRunning ? "ok" : "warn"}>
+                      {caddyRunning ? "Active" : "Stopped"}
+                    </StatusBadge>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={caddyBusy}
+                      onClick={toggleCaddy}
+                    >
+                      {caddyBusy ? "Working…" : caddyRunning ? "Stop" : "Start"}
+                    </Button>
                   </div>
 
                   <Card className="p-5">
@@ -401,11 +554,7 @@ export function SitesPage() {
                           </SelectTrigger>
                           <SelectContent>
                             <SelectGroup>
-                              {phpVersions.map((version) => (
-                                <SelectItem key={version.version} value={version.version}>
-                                  {version.version}
-                                </SelectItem>
-                              ))}
+                              <SelectItem value={selected.php}>{selected.php}</SelectItem>
                             </SelectGroup>
                           </SelectContent>
                         </Select>
@@ -448,14 +597,19 @@ export function SitesPage() {
                     <FeatureRow
                       icon={LockIcon}
                       label="HTTPS"
-                      description="Trusted local certificate via Lair CA"
+                      description="Caddy local CA via tls internal"
                       checked={selected.https}
                       onCheckedChange={(checked) => {
                         updateSite(selected.id, { https: checked });
+                        if (caddyRunning) {
+                          void window.lair.caddy.reload().then((result) => {
+                            if (!result.ok) toast.error(result.error ?? "Caddy reload failed.");
+                          });
+                        }
                         toast.success(
                           checked
-                            ? `Certificate issued for ${selected.name}.`
-                            : "HTTPS removed.",
+                            ? `HTTPS enabled for ${selected.name} · Caddy will use tls internal.`
+                            : `HTTPS desactivado para ${selected.name}.`,
                         );
                       }}
                     />
@@ -485,11 +639,20 @@ export function SitesPage() {
                 </TabsContent>
 
                 <TabsContent value="env">
-                  <EnvTab site={selected} />
+                  <EnvTab
+                    site={selected}
+                    onSave={(env) => {
+                      updateSite(selected.id, { env });
+                      toast.success(`.env guardado para ${selected.name}.`);
+                    }}
+                  />
                 </TabsContent>
 
                 <TabsContent value="workspaces">
-                  <WorkspacesTab site={selected} />
+                  <WorkspacesTab
+                    site={selected}
+                    onUpdate={(workspaces) => updateSite(selected.id, { workspaces })}
+                  />
                 </TabsContent>
               </Tabs>
             </Card>
@@ -510,6 +673,7 @@ export function SitesPage() {
           )}
         </div>
       </div>
+
     </>
   );
 }
@@ -528,7 +692,7 @@ function DetailIcon({ framework }: { framework: string }) {
   );
 }
 
-function EnvTab({ site }: { site: Site }) {
+function EnvTab({ site, onSave }: { site: Site; onSave: (rows: SiteEnvRow[]) => void }) {
   const [rows, setRows] = useState<SiteEnvRow[]>(site.env);
 
   const setRow = (index: number, patch: Partial<SiteEnvRow>) => {
@@ -568,7 +732,7 @@ function EnvTab({ site }: { site: Site }) {
           </Button>
           <Button
             size="sm"
-            onClick={() => toast.success("Environment saved · PHP-FPM pool restarted.")}
+            onClick={() => onSave(rows)}
           >
             Save
           </Button>
@@ -604,13 +768,35 @@ function EnvTab({ site }: { site: Site }) {
 
       <p className="mt-4 flex items-center gap-1.5 text-[11.5px] text-mute">
         <InfoIcon className="size-3.5" />
-        Saving writes the file and restarts this site&apos;s PHP-FPM pool automatically.
+        Saves the variables in Lair local settings.
       </p>
     </Card>
   );
 }
 
-function WorkspacesTab({ site }: { site: Site }) {
+function WorkspacesTab({
+  site,
+  onUpdate,
+}: {
+  site: Site;
+  onUpdate: (workspaces: Workspace[]) => void;
+}) {
+  const addWorkspace = () => {
+    const branch = window.prompt("Nombre de la rama del workspace", "feature/nuevo");
+    if (!branch?.trim()) return;
+    const slug = branch.replace(/[^a-z0-9-]/gi, "-").toLowerCase();
+    onUpdate([
+      ...site.workspaces,
+      {
+        id: `w${Date.now()}`,
+        branch: branch.trim(),
+        database: `db_${slug}_${site.name}`.slice(0, 40),
+        active: false,
+      },
+    ]);
+    toast.success(`Workspace ${branch.trim()} created.`);
+  };
+
   return (
     <Card className="p-5">
       <div className="mb-1 flex items-center justify-between">
@@ -618,7 +804,7 @@ function WorkspacesTab({ site }: { site: Site }) {
           <GitBranchIcon className="size-4 text-pro" />
           Workspaces
         </div>
-        <Button variant="outline" size="sm">
+        <Button variant="outline" size="sm" onClick={addWorkspace}>
           <PlusIcon data-icon="inline-start" />
           New workspace
         </Button>
@@ -662,7 +848,19 @@ function WorkspacesTab({ site }: { site: Site }) {
                   Serving
                 </StatusPill>
               ) : (
-                <Button variant="outline" size="sm">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    onUpdate(
+                      site.workspaces.map((item) => ({
+                        ...item,
+                        active: item.id === workspace.id,
+                      })),
+                    );
+                    toast.success(`Workspace ${workspace.branch} activo.`);
+                  }}
+                >
                   Switch
                 </Button>
               )}

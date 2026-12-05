@@ -94,7 +94,10 @@ export const sites: Site[] = [
       { key: "QUEUE_CONNECTION", value: "redis" },
       { key: "MAIL_MAILER", value: "smtp" },
       { key: "MAIL_HOST", value: "127.0.0.1" },
-      { key: "MAIL_PORT", value: "1025" },
+      { key: "MAIL_PORT", value: "2525" },
+      { key: "MAIL_USERNAME", value: "lair" },
+      { key: "MAIL_PASSWORD", value: "null" },
+      { key: "MAIL_SCHEME", value: "null" },
     ],
     workspaces: [
       { id: "w1", branch: "main", database: "municipalidad", active: true },
@@ -444,7 +447,7 @@ export const queryResult: { columns: string[]; rows: PdoRow[] } = {
       id: 3,
       numero: "DOC-2026-1249",
       status: "derived",
-      area: "Tesorería",
+      area: "Treasury",
       created_at: "2026-11-30 08:04",
     },
   ],
@@ -669,7 +672,7 @@ export const dbQueryResult: QueryResult = {
       id: 3,
       numero: "DOC-2026-1249",
       status: "derived",
-      area: "Tesorería",
+      area: "Treasury",
       created_at: "2026-11-30 08:04",
     },
   ],
@@ -882,7 +885,7 @@ export const dumps: Dump[] = [
     summary: "POST /api/tickets → 201",
     meta: "218ms · 6 queries",
     detail:
-      'POST /api/tickets HTTP/1.1\nHost: bus-tickets.test\nContent-Type: application/json\n\n{"route_id":12,"seat":"A4","passenger":"J. Pérez"}\n\n→ 201 Created · 218ms',
+      'POST /api/tickets HTTP/1.1\nHost: bus-tickets.test\nContent-Type: application/json\n\n{"route_id":12,"seat":"A4","passenger":"J. Perez"}\n\n→ 201 Created · 218ms',
   },
   {
     id: "d5",
@@ -892,7 +895,7 @@ export const dumps: Dump[] = [
     summary: "INSERT tickets",
     meta: "4ms · mysql",
     detail:
-      "insert into `tickets` (`route_id`,`seat`,`passenger`,`created_at`)\nvalues (12, 'A4', 'J. Pérez', '2026-11-30 10:42:09')",
+      "insert into `tickets` (`route_id`,`seat`,`passenger`,`created_at`)\nvalues (12, 'A4', 'J. Perez', '2026-11-30 10:42:09')",
   },
   {
     id: "d6",
@@ -925,17 +928,17 @@ export type MailMessage = {
 export const mailMessages: MailMessage[] = [
   {
     id: "m1",
-    subject: "Bienvenido a Municipalidad",
+    subject: "Welcome to Municipalidad",
     from: "noreply@municipalidad.test",
     to: "vecino@example.com",
     time: "10:42",
     read: false,
-    html: '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px"><h2 style="color:#FF2D20;margin:0 0 12px">Bienvenido a Municipalidad</h2><p style="color:#333;line-height:1.6">Hola,</p><p style="color:#333;line-height:1.6">Tu cuenta fue creada correctamente. Ya puedes acceder al portal de trámites y dar seguimiento a tus documentos en línea.</p><p style="margin:24px 0"><a href="#" style="background:#FF2D20;color:#fff;padding:11px 22px;text-decoration:none;border-radius:8px;font-weight:bold">Ir al portal</a></p><p style="color:#888;font-size:12px">— Equipo de Municipalidad</p></div>',
-    text: "Bienvenido a Municipalidad\n\nTu cuenta fue creada correctamente. Ya puedes acceder al portal de trámites.\n\nhttps://municipalidad.test/dashboard",
+    html: '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px"><h2 style="color:#FF2D20;margin:0 0 12px">Welcome to Municipalidad</h2><p style="color:#333;line-height:1.6">Hello,</p><p style="color:#333;line-height:1.6">Your account was created successfully. You can now access the portal and track your documents online.</p><p style="margin:24px 0"><a href="#" style="background:#FF2D20;color:#fff;padding:11px 22px;text-decoration:none;border-radius:8px;font-weight:bold">Go to portal</a></p><p style="color:#888;font-size:12px">— Municipalidad team</p></div>',
+    text: "Welcome to Municipalidad\n\nYour account was created successfully. You can now access the portal.\n\nhttps://municipalidad.test/dashboard",
     headers: [
       ["From", "noreply@municipalidad.test"],
       ["To", "vecino@example.com"],
-      ["Subject", "Bienvenido a Municipalidad"],
+      ["Subject", "Welcome to Municipalidad"],
       ["Date", "Mon, 30 Nov 2026 10:42:11 -0500"],
       ["MIME-Version", "1.0"],
       ["Content-Type", 'multipart/alternative; boundary="=_lair_m1"'],
@@ -943,26 +946,26 @@ export const mailMessages: MailMessage[] = [
       ["X-Mailer", "Laravel / Lair Mailpit"],
     ],
     attachments: [],
-    raw: "Received: from municipalidad.test (127.0.0.1)\n  by Lair Mailpit with SMTP id m1; Mon, 30 Nov 2026 10:42:11\nFrom: noreply@municipalidad.test\nTo: vecino@example.com\nSubject: Bienvenido a Municipalidad",
+    raw: "Received: from municipalidad.test (127.0.0.1)\n  by Lair Mailpit with SMTP id m1; Mon, 30 Nov 2026 10:42:11\nFrom: noreply@municipalidad.test\nTo: vecino@example.com\nSubject: Welcome to Municipalidad",
   },
   {
     id: "m2",
-    subject: "Restablecer contraseña",
+    subject: "Reset password",
     from: "noreply@municipalidad.test",
     to: "admin@municipalidad.test",
     time: "10:31",
     read: false,
-    html: '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px"><h2 style="color:#1C1917">Restablecer contraseña</h2><p style="color:#333;line-height:1.6">Recibimos una solicitud para restablecer tu contraseña. Usa el siguiente código:</p><div style="font-size:28px;font-weight:bold;letter-spacing:6px;background:#F5F3F0;padding:16px;text-align:center;border-radius:8px;color:#E02418">4 8 2 9 1 3</div></div>',
-    text: "Restablecer contraseña\n\nCódigo: 482913\nExpira en 60 minutos.",
+    html: '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px"><h2 style="color:#1C1917">Reset password</h2><p style="color:#333;line-height:1.6">We received a request to reset your password. Use this code:</p><div style="font-size:28px;font-weight:bold;letter-spacing:6px;background:#F5F3F0;padding:16px;text-align:center;border-radius:8px;color:#E02418">4 8 2 9 1 3</div></div>',
+    text: "Reset password\n\nCode: 482913\nExpires in 60 minutes.",
     headers: [
       ["From", "noreply@municipalidad.test"],
       ["To", "admin@municipalidad.test"],
-      ["Subject", "Restablecer contraseña"],
+      ["Subject", "Reset password"],
       ["Date", "Mon, 30 Nov 2026 10:31:02 -0500"],
       ["Message-ID", "<m2@lair.local>"],
     ],
     attachments: [],
-    raw: "From: noreply@municipalidad.test\nTo: admin@municipalidad.test\n\nCódigo: 482913",
+    raw: "From: noreply@municipalidad.test\nTo: admin@municipalidad.test\n\nCode: 482913",
   },
   {
     id: "m3",
@@ -971,7 +974,7 @@ export const mailMessages: MailMessage[] = [
     to: "cliente@mail.com",
     time: "09:58",
     read: true,
-    html: '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px"><h2 style="color:#059669">¡Pasaje confirmado! ✓</h2><table style="width:100%;border-collapse:collapse;color:#333"><tr><td style="padding:8px;border-bottom:1px solid #eee">Ruta</td><td style="padding:8px;border-bottom:1px solid #eee"><b>Lima → Huaraz</b></td></tr></table></div>',
+    html: '<div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px"><h2 style="color:#059669">Ticket confirmed! ✓</h2><table style="width:100%;border-collapse:collapse;color:#333"><tr><td style="padding:8px;border-bottom:1px solid #eee">Route</td><td style="padding:8px;border-bottom:1px solid #eee"><b>Lima → Huaraz</b></td></tr></table></div>',
     text: "Pasaje #4521 confirmado\nLima → Huaraz · Asiento A4 · 30 Nov 22:30",
     headers: [
       ["From", "tickets@bus-tickets.test"],
@@ -992,5 +995,5 @@ export const nodeManagers = [
   { name: "bun", version: "1.3.2", isDefault: false },
 ];
 
-/** Versión de Caddy usada para servir los sitios (la gestiona devenv). */
+/** Caddy version used to serve sites (managed by devenv). */
 export const caddyVersion = "2.11.9";

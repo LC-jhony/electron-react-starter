@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { PlayIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -7,44 +7,97 @@ import { Input } from "@/components/ui/input";
 import { PageHeader } from "@/components/lair/PageHeader";
 import { frameworkMeta } from "@/components/lair/framework";
 import { toneTile } from "@/components/lair/tones";
-import {
-  sites,
-  terminalHistory,
-  terminalPresets,
-  type TerminalEntry,
-} from "@/data/lair";
+import { terminalPresets, type Site, type TerminalEntry } from "@/data/lair";
 import { nowTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-let entrySequence = terminalHistory.length;
+let entrySequence = 0;
 
-export function TerminalPage() {
-  const [selected, setSelected] = useState(sites[0].name);
-  const [history, setHistory] = useState<TerminalEntry[]>(terminalHistory);
+const ALLOWED_COMMANDS = new Set([
+  "devenv", "caddy", "php", "node", "npm", "npx", "pnpm", "yarn",
+  "composer", "git", "ls", "pwd", "cat", "echo", "tar",
+]);
+
+function parseCommand(input: string): string[] {
+  const parts: string[] = [];
+  for (const match of input.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) {
+    parts.push(match[1] ?? match[2] ?? match[3]);
+  }
+  return parts;
+}
+
+export function TerminalPage({ initialSite }: { initialSite?: string }) {
+  const [sessions, setSessions] = useState<Site[]>([]);
+  const [selected, setSelected] = useState(initialSite ?? "");
+  const [history, setHistory] = useState<TerminalEntry[]>([]);
   const [draft, setDraft] = useState("");
+  const [running, setRunning] = useState(false);
 
-  const site = sites.find((item) => item.name === selected) ?? sites[0];
+  useEffect(() => {
+    void window.lair.settings.read().then((stored) => {
+      const list = Array.isArray(stored.sites) ? (stored.sites as Site[]) : [];
+      setSessions(list);
+      setSelected((current) =>
+        current ||
+        (initialSite && list.some((item) => item.name === initialSite)
+          ? initialSite
+          : list[0]?.name ?? ""),
+      );
+    });
+  }, [initialSite]);
+
+  useEffect(() => {
+    if (initialSite) setSelected(initialSite);
+  }, [initialSite]);
+
+  const site = sessions.find((item) => item.name === selected) ?? sessions[0] ?? null;
   const entries = history.filter((entry) => entry.site === selected);
 
-  const run = () => {
-    const cmd = draft.trim();
-    if (!cmd) {
-      toast.warning("Type a command first.");
-      return;
-    }
+  const append = (cmd: string, out: string) => {
     entrySequence += 1;
     setHistory((prev) => [
       {
         id: `t${entrySequence}`,
         cmd,
-        out: `// executed: ${cmd}\n// (simulated)`,
+        out,
         site: selected,
         time: nowTime(),
       },
       ...prev,
     ]);
+  };
+
+  const run = async () => {
+    const cmd = draft.trim();
+    if (!cmd) {
+      toast.warning("Type a command first.");
+      return;
+    }
+    if (!site) {
+      toast.error("Link a site before running commands.");
+      return;
+    }
+    const [binary, ...args] = parseCommand(cmd);
+    if (!binary || !ALLOWED_COMMANDS.has(binary)) {
+      append(cmd, `lair: command not allowed: ${binary ?? "(empty)"}`);
+      toast.error(`Command not allowed: ${binary ?? "empty"}`);
+      setDraft("");
+      return;
+    }
+    setRunning(true);
     setDraft("");
-    toast.success("Command executed.");
+    try {
+      const result = await window.lair.run(binary, args, undefined, site.path);
+      const output = [result.stdout, result.stderr].filter(Boolean).join("\n") || "(no output)";
+      append(cmd, output);
+      if (result.ok) toast.success(`${binary} exited 0.`);
+      else toast.error(`${binary} exited ${result.code ?? 1}.`);
+    } catch (cause) {
+      append(cmd, cause instanceof Error ? cause.message : "Execution failed.");
+      toast.error("No se pudo ejecutar el comando.");
+    } finally {
+      setRunning(false);
+    }
   };
 
   return (
@@ -65,7 +118,19 @@ export function TerminalPage() {
               <Trash2Icon data-icon="inline-start" />
               Clear
             </Button>
-            <Button onClick={() => toast.info("Opening new session…")}>
+            <Button
+              onClick={() => {
+                if (sessions.length < 2) {
+                  toast.info("Link more sites to create sessions.");
+                  return;
+                }
+                const index = sessions.findIndex((item) => item.name === selected);
+                const next = sessions[(index + 1) % sessions.length];
+                setSelected(next.name);
+                setDraft("");
+                toast.info(`Session: ${next.name}.`);
+              }}
+            >
               <PlusIcon data-icon="inline-start" />
               New session
             </Button>
@@ -78,7 +143,12 @@ export function TerminalPage() {
           <div className="border-b border-line bg-surface2 px-3 py-2.5 text-[10.5px] font-semibold tracking-wider text-mute uppercase">
             Sessions
           </div>
-          {sites.map((item) => {
+          {sessions.length === 0 ? (
+            <div className="px-3 py-8 text-center text-[11.5px] text-mute">
+              Link a site to open a session.
+            </div>
+          ) : null}
+          {sessions.map((item) => {
             const { Icon, tone } = frameworkMeta(item.framework);
             const active = item.name === selected;
             return (
@@ -124,7 +194,7 @@ export function TerminalPage() {
           <div className="flex shrink-0 items-center gap-2 border-b border-line bg-surface2 px-4 py-2.5">
             <span className="size-2 rounded-full bg-ok pulse-dot" />
             <span className="truncate font-mono text-[12px] font-semibold">
-              {site.path}
+              {site?.path ?? "~/Lair"}
             </span>
             <span className="ml-auto font-mono text-[11px] text-mute">{selected}</span>
             <Button
@@ -179,16 +249,16 @@ export function TerminalPage() {
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
                   event.preventDefault();
-                  run();
+                  void run();
                 }
               }}
               placeholder="Type a command and press Enter…"
               className="border-0 bg-transparent font-mono text-[12.5px] shadow-none focus-visible:ring-0 dark:bg-transparent"
               aria-label="Terminal command"
             />
-            <Button size="sm" onClick={run}>
+            <Button size="sm" disabled={running} onClick={() => void run()}>
               <PlayIcon data-icon="inline-start" />
-              Run
+              {running ? "Running…" : "Run"}
             </Button>
           </div>
 

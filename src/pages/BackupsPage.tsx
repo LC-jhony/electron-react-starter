@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   ArchiveIcon,
@@ -7,6 +7,7 @@ import {
   PackageIcon,
   PlusIcon,
   RotateCcwIcon,
+  RotateCwIcon,
   Settings2Icon,
   Trash2Icon,
 } from "lucide-react";
@@ -32,11 +33,7 @@ import {
 import { PageHeader } from "@/components/lair/PageHeader";
 import { StatTile } from "@/components/lair/StatTile";
 import { StatusBadge } from "@/components/lair/StatusBadge";
-import {
-  backups as initialBackups,
-  backupSettings,
-  type Backup,
-} from "@/data/lair";
+import type { Site } from "@/data/lair";
 import { agoLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -44,14 +41,55 @@ const RETENTIONS = { "7": "7 days", "14": "14 days", "30": "30 days", "90": "90 
 const SCHEDULES = { hourly: "Hourly", daily: "Daily", weekly: "Weekly" };
 
 export function BackupsPage() {
-  const [items, setItems] = useState<Backup[]>(initialBackups);
-  const [auto, setAuto] = useState(backupSettings.auto);
-  const [retention, setRetention] = useState(String(backupSettings.retention));
-  const [schedule, setSchedule] = useState(backupSettings.schedule);
+  const [items, setItems] = useState<LairBackupFile[]>([]);
+  const [settings, setSettings] = useState<LairBackupSettings>({
+    auto: false,
+    retention: 14,
+    schedule: "daily",
+  });
+  const [sites, setSites] = useState<Site[]>([]);
+  const [source, setSource] = useState("~/Lair");
+  const [kind, setKind] = useState<"full" | "db">("full");
+  const [busy, setBusy] = useState<string | null>(null);
+  const settingsRef = useRef<HTMLDivElement>(null);
+
+  const refresh = useCallback(async () => {
+    setItems(await window.lair.backups.list());
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+    void window.lair.backups.settings().then(setSettings);
+    void window.lair.settings.read().then((stored) => {
+      if (Array.isArray(stored.sites)) setSites(stored.sites as Site[]);
+    });
+  }, [refresh]);
+
+  const updateSettings = (next: LairBackupSettings) => {
+    setSettings(next);
+    void window.lair.backups.setSettings(next);
+  };
+
+  const createNow = async () => {
+    const site = sites.find((item) => item.path === source);
+    setBusy("create");
+    try {
+      const result = await window.lair.backups.create(source, site?.name ?? "site", kind);
+      if (!result.ok) toast.error(result.error ?? "No se pudo crear el backup.");
+      else {
+        toast.success(`Backup of ${site?.name ?? source} created.`);
+        await refresh();
+      }
+    } catch (cause) {
+      toast.error(cause instanceof Error ? cause.message : "No se pudo crear el backup.");
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const totalSize = items.reduce((sum, item) => sum + parseInt(item.size, 10), 0);
   const lastRun = items.length
-    ? agoLabel(Date.now() - Math.min(...items.map((item) => item.createdAt)))
+    ? agoLabel(Date.now() - Math.max(...items.map((item) => item.createdAt)))
     : "never";
 
   return (
@@ -62,11 +100,23 @@ export function BackupsPage() {
         description="Snapshot sites and databases — restore in one click, retention handled automatically."
         actions={
           <>
-            <Button variant="outline" onClick={() => toast.info("Backup wizard is not wired yet.")}>
-              <PlusIcon data-icon="inline-start" />
+            <Button
+              variant="outline"
+              disabled={busy !== null}
+              onClick={() => void createNow()}
+            >
+              {busy === "create" ? (
+                <RotateCwIcon className="animate-spin" data-icon="inline-start" />
+              ) : (
+                <PlusIcon data-icon="inline-start" />
+              )}
               Backup now
             </Button>
-            <Button onClick={() => toast.info("Scroll down for backup settings.")}>
+            <Button
+              onClick={() => {
+                settingsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+            >
               <Settings2Icon data-icon="inline-start" />
               Settings
             </Button>
@@ -74,10 +124,51 @@ export function BackupsPage() {
         }
       />
 
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Select
+          value={source}
+          onValueChange={(value) => setSource(String(value))}
+          items={{
+            "~/Lair": "Lair workspace",
+            ...Object.fromEntries(sites.map((site) => [site.path, site.name])),
+          }}
+        >
+          <SelectTrigger className="h-9 w-56" aria-label="Backup source">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="~/Lair">Lair workspace</SelectItem>
+              {sites.map((site) => (
+                <SelectItem key={site.id} value={site.path}>
+                  {site.name}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        <Select
+          value={kind}
+          onValueChange={(value) => setKind(value as "full" | "db")}
+          items={{ full: "Full site", db: "Database" }}
+        >
+          <SelectTrigger className="h-9 w-36" aria-label="Backup type">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="full">Full site</SelectItem>
+              <SelectItem value="db">Database</SelectItem>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        <span className="truncate font-mono text-[11px] text-mute">{source}</span>
+      </div>
+
       <div className="mb-4 grid grid-cols-2 gap-2.5 md:grid-cols-4">
         <StatTile label="Total backups" value={String(items.length)} />
         <StatTile label="Total size" value={`${totalSize} MB`} />
-        <StatTile label="Auto retention" value={`${retention} days`} />
+        <StatTile label="Auto retention" value={`${settings.retention} days`} />
         <StatTile label="Last run" value={lastRun} />
       </div>
 
@@ -142,7 +233,22 @@ export function BackupsPage() {
                   <Button
                     variant="outline"
                     size="sm"
-                    onClick={() => toast.info(`Restoring ${item.site}…`)}
+                    disabled={busy !== null}
+                    onClick={() => {
+                      if (!window.confirm(`Restaurar ${item.id} sobre ${source}?`)) return;
+                      void (async () => {
+                        setBusy(item.id);
+                        try {
+                          const result = await window.lair.backups.restore(item.id, source);
+                          if (!result.ok) toast.error(result.error ?? "Restore failed.");
+                          else toast.success(`Backup restaurado en ${source}.`);
+                        } catch (cause) {
+                          toast.error(cause instanceof Error ? cause.message : "Restore failed.");
+                        } finally {
+                          setBusy(null);
+                        }
+                      })();
+                    }}
                   >
                     <RotateCcwIcon data-icon="inline-start" />
                     Restore
@@ -150,8 +256,12 @@ export function BackupsPage() {
                   <Button
                     variant="outline"
                     size="icon-sm"
-                    aria-label={`Download ${item.site} backup`}
-                    onClick={() => toast.info("Downloading…")}
+                    aria-label={`Open ${item.site} backup folder`}
+                    onClick={() => {
+                      void window.lair.backups.open(item.id).then((result) => {
+                        if (!result.ok) toast.error(result.error ?? "No se pudo abrir.");
+                      });
+                    }}
                   >
                     <DownloadIcon />
                   </Button>
@@ -160,9 +270,13 @@ export function BackupsPage() {
                     size="icon-sm"
                     className="hover:text-bad"
                     aria-label={`Delete ${item.site} backup`}
+                    disabled={busy !== null}
                     onClick={() => {
-                      setItems((prev) => prev.filter((entry) => entry.id !== item.id));
-                      toast.warning("Backup deleted.");
+                      void (async () => {
+                        await window.lair.backups.delete(item.id);
+                        await refresh();
+                        toast.warning("Backup deleted.");
+                      })();
                     }}
                   >
                     <Trash2Icon />
@@ -174,7 +288,7 @@ export function BackupsPage() {
         )}
       </Card>
 
-      <Card className="mt-4 p-5">
+      <Card ref={settingsRef} className="mt-4 p-5">
         <div className="mb-3 flex items-center gap-2 text-[13.5px] font-semibold">
           <Settings2Icon className="size-4 text-accent-fg" />
           Automatic backups
@@ -186,7 +300,10 @@ export function BackupsPage() {
               Create daily snapshots of all sites and databases
             </div>
           </div>
-          <Switch checked={auto} onCheckedChange={setAuto} />
+          <Switch
+            checked={settings.auto}
+            onCheckedChange={(value) => updateSettings({ ...settings, auto: value })}
+          />
         </div>
         <Separator />
         <div className="flex items-center justify-between gap-4 py-2.5">
@@ -196,7 +313,13 @@ export function BackupsPage() {
               Delete backups older than this
             </div>
           </div>
-          <Select value={retention} onValueChange={(value) => setRetention(String(value))} items={RETENTIONS}>
+          <Select
+            value={String(settings.retention)}
+            onValueChange={(value) =>
+              updateSettings({ ...settings, retention: Number(value) })
+            }
+            items={RETENTIONS}
+          >
             <SelectTrigger className="w-32" aria-label="Retention">
               <SelectValue />
             </SelectTrigger>
@@ -220,8 +343,13 @@ export function BackupsPage() {
             </div>
           </div>
           <Select
-            value={schedule}
-            onValueChange={(value) => setSchedule(value as typeof schedule)}
+            value={settings.schedule}
+            onValueChange={(value) =>
+              updateSettings({
+                ...settings,
+                schedule: value as LairBackupSettings["schedule"],
+              })
+            }
             items={SCHEDULES}
           >
             <SelectTrigger className="w-32" aria-label="Schedule">

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   ArchiveIcon,
   BugIcon,
@@ -15,18 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { StatusPill } from "@/components/lair/StatusBadge";
-import {
-  backups,
-  certificates,
-  dbConnections,
-  dumps,
-  logs,
-  mailMessages,
-  NAV_GROUPS,
-  PAGE_META,
-  sites,
-  type NavPage,
-} from "@/data/lair";
+import { NAV_GROUPS, PAGE_META, type NavPage } from "@/data/lair";
 import { cn } from "@/lib/utils";
 
 const ICONS: Record<NavPage, LucideIcon> = {
@@ -72,28 +62,67 @@ export function Sidebar({
   running: number;
   total: number;
 }) {
-  const databaseCount = dbConnections.reduce(
-    (sum, connection) => sum + connection.databases.length,
-    0,
-  );
+  const [counts, setCounts] = useState({
+    sites: 0,
+    databases: 0,
+    certificates: 0,
+    backups: 0,
+    mail: 0,
+    errors: 0,
+  });
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const [settings, backups, certificates, logs, mail] = await Promise.all([
+          window.lair.settings.read(),
+          window.lair.backups.list(),
+          window.lair.caddy.certificates(),
+          window.lair.runtime.events("log"),
+          window.lair.mail.list(),
+        ]);
+        if (!alive) return;
+        setCounts({
+          sites: Array.isArray(settings.sites) ? settings.sites.length : 0,
+          databases: Array.isArray(settings.dbConnections)
+            ? settings.dbConnections.length
+            : 0,
+          certificates: certificates.certificates.length,
+          backups: backups.length,
+          mail: mail.length,
+          errors: logs.filter((entry) => entry.level === "error").length,
+        });
+      } catch {
+        // Los contadores quedan en cero si un backend no responde.
+      }
+    };
+    void load();
+    const timer = window.setInterval(() => void load(), 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
   const badgeFor = (target: NavPage) => {
-    if (target === "sites") return String(sites.length);
+    if (target === "sites") return String(counts.sites);
     if (target === "services") return `${running}/${total}`;
-    if (target === "databases") return String(databaseCount);
-    if (target === "certificates") return String(certificates.length);
-    if (target === "backups") return String(backups.length);
+    if (target === "databases") return String(counts.databases);
+    if (target === "certificates") return String(counts.certificates);
+    if (target === "backups") return String(counts.backups);
     return null;
   };
-  const unreadMail = mailMessages.filter((message) => !message.read).length;
-  const errorCount = logs.filter((entry) => entry.level === "error").length;
+  const unreadMail = counts.mail;
+  const errorCount = counts.errors;
 
   return (
-    <aside className="scrollbar-thin flex h-full w-[248px] shrink-0 flex-col border-r border-line bg-surface2">
+    <aside className="lair-sidebar scrollbar-thin flex h-full w-[248px] shrink-0 flex-col border-r border-line bg-surface2">
       <div className="flex items-center gap-2.5 px-4 pt-5 pb-4 select-none [-webkit-app-region:drag]">
         <div className="grid size-8 shrink-0 place-items-center rounded-[9px] bg-coral-500 text-[14px] font-black tracking-[-0.04em] text-white">
           L
         </div>
-        <div className="leading-tight">
+        <div className="lair-sidebar-label leading-tight">
           <div className="text-[15px] font-extrabold tracking-tight">Lair</div>
           <div className="font-mono text-[10.5px] text-mute">v1.0.0</div>
         </div>
@@ -103,7 +132,7 @@ export function Sidebar({
         {NAV_GROUPS.map((group, index) => (
           <div key={group.label}>
             {index > 0 ? <div className="mx-2 my-3 h-px bg-line" /> : null}
-            <div className="px-3 pb-1.5 pt-2 text-[10px] font-bold tracking-[0.14em] text-mute uppercase">
+            <div className="lair-sidebar-label px-3 pb-1.5 pt-2 text-[10px] font-bold tracking-[0.14em] text-mute uppercase">
               {group.label}
             </div>
             {group.items.map((target) => {
@@ -130,8 +159,8 @@ export function Sidebar({
                       active ? "text-accent-fg" : ICON_TONE[target],
                     )}
                   />
-                  <span>{PAGE_META[target].label}</span>
-                  <span className="ml-auto flex items-center gap-1.5">
+                  <span className="lair-sidebar-label">{PAGE_META[target].label}</span>
+                  <span className="lair-sidebar-meta ml-auto flex items-center gap-1.5">
                     {target === "mail" && unreadMail > 0 ? (
                       <span className="grid h-[18px] min-w-[18px] place-items-center rounded-full bg-coral-500 px-1 text-[10px] font-bold text-white">
                         {unreadMail}
@@ -172,10 +201,10 @@ export function Sidebar({
           <span className="grid size-5 place-items-center rounded-[5px] bg-violet-500/15 font-mono text-[9px] font-bold text-violet-500">
             php
           </span>
-          <span className="font-mono text-[11.5px] font-semibold">PHP 8.4.14</span>
-          <span className="ml-auto font-mono text-[10.5px] text-mute">.test</span>
+          <span className="lair-sidebar-label font-mono text-[11.5px] font-semibold">PHP 8.4.14</span>
+          <span className="lair-sidebar-meta ml-auto font-mono text-[10.5px] text-mute">.test</span>
         </button>
-        <div className="px-1 pt-2.5">
+        <div className="lair-sidebar-label px-1 pt-2.5">
           <StatusPill tone={running === total ? "ok" : "warn"} live>
             {running === total
               ? "All systems operational"

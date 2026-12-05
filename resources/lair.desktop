@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Lair
+GenericName=Development Environment Manager
+Comment=Manage PHP, Node, services and local development sites
+Exec=lair
+Icon=lair
+Terminal=false
+Categories=Development;IDE;
+Keywords=php;laravel;node;development;
+StartupNotify=true
+StartupWMClass=lair

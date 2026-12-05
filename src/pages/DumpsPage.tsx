@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   ActivityIcon,
@@ -31,7 +31,7 @@ import {
 import { PageHeader } from "@/components/lair/PageHeader";
 import { StatTile } from "@/components/lair/StatTile";
 import { StatusBadge } from "@/components/lair/StatusBadge";
-import { dumps as initialDumps, sites, type Dump, type DumpKind } from "@/data/lair";
+import type { Dump, DumpKind } from "@/data/lair";
 import { cn } from "@/lib/utils";
 
 const KINDS: { id: "all" | DumpKind; label: string }[] = [
@@ -47,18 +47,72 @@ const KIND_STYLE: Record<DumpKind, { label: string; tone: string }> = {
   dump: { label: "DUMP", tone: "border-warn/25 bg-warn/10 text-warn" },
 };
 
-const PROJECT_LABELS = Object.fromEntries([
-  ["all", "All projects"],
-  ...sites.map((site) => [site.name, site.name] as const),
-]);
+
+
+function asDump(event: LairRuntimeEvent): Dump {
+  return {
+    id: event.id,
+    type: event.kind === "log" ? "dump" : event.kind,
+    project: event.source,
+    time: event.time,
+    summary: event.summary,
+    meta: event.level.toUpperCase(),
+    detail: event.detail,
+  };
+}
 
 export function DumpsPage() {
-  const [items, setItems] = useState<Dump[]>(initialDumps);
+  const [events, setEvents] = useState<LairRuntimeEvent[]>([]);
   const [kind, setKind] = useState<"all" | DumpKind>("all");
   const [project, setProject] = useState("all");
   const [query, setQuery] = useState("");
   const [live, setLive] = useState(true);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [capture, setCapture] = useState("");
+
+  const items = useMemo(() => events.map(asDump), [events]);
+  const PROJECT_LABELS = useMemo<Record<string, string>>(
+    () =>
+      Object.fromEntries([
+        ["all", "All projects"],
+        ...[...new Set(items.map((item) => item.project))].map((name) => [name, name]),
+      ]),
+    [items],
+  );
+
+  const refresh = async () => {
+    const [dumps, sql, http] = await Promise.all([
+      window.lair.runtime.events("dump"),
+      window.lair.runtime.events("sql"),
+      window.lair.runtime.events("http"),
+    ]);
+    setEvents([...dumps, ...sql, ...http].sort((a, b) => b.id.localeCompare(a.id)));
+  };
+
+  useEffect(() => {
+    void refresh();
+    if (!live) return;
+    const timer = window.setInterval(() => void refresh(), 1500);
+    return () => window.clearInterval(timer);
+  }, [live]);
+
+  const captureDump = async () => {
+    const summary = capture.trim();
+    if (!summary) {
+      toast.warning("Escribe algo para capturar.");
+      return;
+    }
+    await window.lair.runtime.push({
+      kind: "dump",
+      source: project === "all" ? "local" : project,
+      summary,
+      detail: "Captured from Lair",
+      level: "info",
+    });
+    setCapture("");
+    await refresh();
+    toast.success("Dump capturado.");
+  };
 
   const filtered = useMemo(
     () =>
@@ -104,8 +158,15 @@ export function DumpsPage() {
             <Button
               variant="outline"
               onClick={() => {
-                setItems([]);
-                toast.warning("Dumps cleared.");
+                void (async () => {
+                  await Promise.all([
+                    window.lair.runtime.clear("dump"),
+                    window.lair.runtime.clear("sql"),
+                    window.lair.runtime.clear("http"),
+                  ]);
+                  setEvents([]);
+                  toast.warning("Dumps cleared.");
+                })();
               }}
             >
               <Trash2Icon data-icon="inline-start" />
@@ -142,6 +203,19 @@ export function DumpsPage() {
             aria-label="Search dumps"
           />
         </div>
+        <Input
+          value={capture}
+          onChange={(event) => setCapture(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") void captureDump();
+          }}
+          placeholder="Capture a dump…"
+          className="h-9 w-56 font-mono text-[11.5px]"
+          aria-label="Capture dump"
+        />
+        <Button variant="outline" size="sm" onClick={() => void captureDump()}>
+          Capture
+        </Button>
         <Select
           value={project}
           onValueChange={(value) => setProject(String(value))}
@@ -153,11 +227,13 @@ export function DumpsPage() {
           <SelectContent>
             <SelectGroup>
               <SelectItem value="all">All projects</SelectItem>
-              {sites.map((site) => (
-                <SelectItem key={site.id} value={site.name}>
-                  {site.name}
-                </SelectItem>
-              ))}
+              {Object.entries(PROJECT_LABELS)
+                .filter(([value]) => value !== "all")
+                .map(([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
             </SelectGroup>
           </SelectContent>
         </Select>

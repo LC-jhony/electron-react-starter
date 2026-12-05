@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { BackdropGlow, Header } from "@/components/lair/Header";
 import { CommandPalette } from "@/components/lair/CommandPalette";
 import { Sidebar } from "@/components/lair/Sidebar";
@@ -11,30 +11,48 @@ import { GeneralPage } from "@/pages/GeneralPage";
 import { LogsPage } from "@/pages/LogsPage";
 import { MailPage } from "@/pages/MailPage";
 import { NodePage } from "@/pages/NodePage";
+import { NewSitePage } from "@/pages/NewSitePage";
 import { PhpPage } from "@/pages/PhpPage";
 import { ServicesPage } from "@/pages/ServicesPage";
 import { SitesPage } from "@/pages/SitesPage";
 import { TerminalPage } from "@/pages/TerminalPage";
-import {
-  services as initialServices,
-  type NavPage,
-  type Service,
-} from "@/data/lair";
+import { type NavPage, type Service } from "@/data/lair";
 
 function PageContent({
   page,
   services,
   onToggleService,
+  onOpenTerminal,
+  terminalSite,
+  onSetAllServices,
+  onRemoveService,
+  onNavigate,
+  onNewSite,
 }: {
   page: NavPage;
   services: Service[];
   onToggleService: (id: string) => void;
+  onOpenTerminal: (site: string) => void;
+  terminalSite: string;
+  onSetAllServices: (status: "running" | "stopped") => void;
+  onRemoveService: (id: string) => void;
+  onNavigate: (page: NavPage) => void;
+  onNewSite: () => void;
 }) {
   switch (page) {
     case "sites":
-      return <SitesPage />;
+      return (
+        <SitesPage onOpenTerminal={onOpenTerminal} onNewSite={onNewSite} />
+      );
     case "services":
-      return <ServicesPage services={services} onToggle={onToggleService} />;
+      return (
+        <ServicesPage
+          services={services}
+          onToggle={onToggleService}
+          onSetAll={onSetAllServices}
+          onRemove={onRemoveService}
+        />
+      );
     case "php":
       return <PhpPage />;
     case "general":
@@ -44,11 +62,11 @@ function PageContent({
     case "node":
       return <NodePage />;
     case "databases":
-      return <DatabasesPage />;
+      return <DatabasesPage onNavigate={onNavigate} />;
     case "certificates":
       return <CertificatesPage />;
     case "terminal":
-      return <TerminalPage />;
+      return <TerminalPage initialSite={terminalSite} />;
     case "backups":
       return <BackupsPage />;
     case "expose":
@@ -58,14 +76,18 @@ function PageContent({
     case "mail":
       return <MailPage />;
     default:
-      return <SitesPage />;
+      return (
+        <SitesPage onOpenTerminal={onOpenTerminal} onNewSite={onNewSite} />
+      );
   }
 }
 
 export default function App() {
   const [page, setPage] = useState<NavPage>("sites");
-  const [services, setServices] = useState<Service[]>(initialServices);
+  const [services, setServices] = useState<Service[]>([]);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [terminalSite, setTerminalSite] = useState("");
+  const [newSiteOpen, setNewSiteOpen] = useState(false);
 
   const running = services.filter((service) => service.status === "running").length;
 
@@ -82,6 +104,30 @@ export default function App() {
       ),
     );
   };
+
+  const setAllServices = (status: "running" | "stopped") => {
+    setServices((prev) =>
+      prev.map((service) => ({
+        ...service,
+        status,
+        startedAt: status === "running" ? Date.now() : 0,
+      })),
+    );
+  };
+
+  const removeService = (id: string) => {
+    setServices((prev) => prev.filter((service) => service.id !== id));
+  };
+
+  useEffect(() => {
+    void window.lair.services.report(
+      services.map((service) => ({
+        id: service.id,
+        type: service.type,
+        status: service.status,
+      })),
+    );
+  }, [services]);
 
   return (
     <div className="relative flex h-screen overflow-hidden bg-background text-foreground">
@@ -106,11 +152,27 @@ export default function App() {
 
           <main className="scrollbar-thin flex-1 overflow-y-auto">
             <div key={page} className="page-in mx-auto max-w-[1280px] px-5 py-7 lg:px-9">
-              <PageContent
-                page={page}
-                services={services}
-                onToggleService={toggleService}
-              />
+              {newSiteOpen ? (
+                <NewSitePage
+                  onBack={() => setNewSiteOpen(false)}
+                  onDone={() => setNewSiteOpen(false)}
+                />
+              ) : (
+                <PageContent
+                  page={page}
+                  services={services}
+                  onToggleService={toggleService}
+                  onOpenTerminal={(site) => {
+                    setTerminalSite(site);
+                    setPage("terminal");
+                  }}
+                  terminalSite={terminalSite}
+                  onSetAllServices={setAllServices}
+                  onRemoveService={removeService}
+                  onNavigate={setPage}
+                  onNewSite={() => setNewSiteOpen(true)}
+                />
+              )}
             </div>
           </main>
         </div>

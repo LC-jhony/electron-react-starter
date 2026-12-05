@@ -1,9 +1,8 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
-  CheckCircle2Icon,
-  CrownIcon,
   FolderOpenIcon,
+  Loader2Icon,
   PlusIcon,
   PowerIcon,
   RefreshCwIcon,
@@ -24,9 +23,27 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { PageHeader } from "@/components/lair/PageHeader";
-import { parkedPaths } from "@/data/lair";
+import { StatTile } from "@/components/lair/StatTile";
+import { StatusBadge } from "@/components/lair/StatusBadge";
 
 const TLD_LABELS = { test: ".test", localhost: ".localhost", local: ".local" };
+
+type ParkedPath = { id: string; path: string; sites: number };
+type GeneralSettings = {
+  login: boolean;
+  autostart: boolean;
+  menubar: boolean;
+  updates: boolean;
+  tld: keyof typeof TLD_LABELS;
+};
+
+const DEFAULTS: GeneralSettings = {
+  login: true,
+  autostart: true,
+  menubar: true,
+  updates: true,
+  tld: "test",
+};
 
 function SettingRow({
   label,
@@ -49,24 +66,119 @@ function SettingRow({
 }
 
 export function GeneralPage() {
-  const [settings, setSettings] = useState({
-    login: true,
-    autostart: true,
-    menubar: true,
-    updates: true,
+  const [settings, setSettings] = useState<GeneralSettings>(DEFAULTS);
+  const [paths, setPaths] = useState<ParkedPath[]>([]);
+  const [platform, setPlatform] = useState(window.lair.platform);
+  const [appVersion, setAppVersion] = useState(window.lair.appVersion);
+  const [devenvVersion, setDevenvVersion] = useState("");
+  const [update, setUpdate] = useState<LairUpdateState>({ status: "idle" });
+  const [toolUpdates, setToolUpdates] = useState<LairToolUpdatesState>({
+    ok: true,
+    updates: [],
   });
-  const [tld, setTld] = useState<keyof typeof TLD_LABELS>("test");
-  const [paths, setPaths] = useState(parkedPaths);
+  const [checkingTools, setCheckingTools] = useState(false);
+  const [metrics, setMetrics] = useState<{
+    rssMb: number;
+    heapMb: number;
+    gpu: string;
+    uptimeSec: number;
+  } | null>(null);
 
-  const toggle = (key: keyof typeof settings) => (checked: boolean) =>
-    setSettings((prev) => ({ ...prev, [key]: checked }));
+  useEffect(() => {
+    void (async () => {
+      const stored = await window.lair.settings.read();
+      if (stored.general) {
+        setSettings({
+          login: stored.general.login ?? DEFAULTS.login,
+          autostart: stored.general.autostart ?? DEFAULTS.autostart,
+          menubar: stored.general.menubar ?? DEFAULTS.menubar,
+          updates: stored.general.updates ?? DEFAULTS.updates,
+          tld: (stored.general.tld as keyof typeof TLD_LABELS) ?? DEFAULTS.tld,
+        });
+      }
+      if (Array.isArray(stored.parkedPaths)) {
+        setPaths(stored.parkedPaths as ParkedPath[]);
+      }
+      const version = await window.lair.devenv.version();
+      if (version.ok) setDevenvVersion(version.version);
+    })();
+  }, []);
+
+  useEffect(() => window.lair.onUpdate(setUpdate), []);
+  useEffect(() => window.lair.updates.onState(setToolUpdates), []);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      void window.lair.metrics().then((value) => {
+        if (alive) setMetrics(value);
+      });
+    };
+    load();
+    const timer = window.setInterval(load, 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const persist = (next: GeneralSettings, nextPaths = paths) => {
+    setSettings(next);
+    void window.lair.settings.write({ general: next, parkedPaths: nextPaths });
+  };
+
+  const toggle = (key: keyof GeneralSettings) => (checked: boolean) =>
+    persist({ ...settings, [key]: checked });
+
+  const addPath = async () => {
+    const picked = await window.lair.pickFolder();
+    if (!picked.ok || !picked.path) {
+      toast.info("Selection cancelled.");
+      return;
+    }
+    if (paths.some((item) => item.path === picked.path)) {
+      toast.info("That folder is already added.");
+      return;
+    }
+    const next = [
+      ...paths,
+      { id: `p${Date.now()}`, path: picked.path, sites: 0 },
+    ];
+    setPaths(next);
+    void window.lair.settings.write({ general: settings, parkedPaths: next });
+    toast.success(`${picked.path} added.`);
+  };
+
+  const removePath = (id: string) => {
+    const next = paths.filter((item) => item.id !== id);
+    setPaths(next);
+    void window.lair.settings.write({ general: settings, parkedPaths: next });
+    toast.warning("Path removed.");
+  };
+
+  const updateLabel = useMemo(() => {
+    switch (update.status) {
+      case "checking":
+        return "Checking…";
+      case "available":
+        return `Available: ${update.version}`;
+      case "downloading":
+        return `Downloading ${update.percent}%`;
+      case "downloaded":
+        return "Downloaded";
+      case "error":
+        return update.message;
+      default:
+        return "Check for updates";
+    }
+  }, [update]);
 
   return (
     <>
       <PageHeader
         eyebrow="Configuration"
         title="General"
-        description="Parked directories, startup behavior and your Lair Pro license."
+        description="Parked directories, local preferences and runtime information."
       />
 
       <div className="grid items-start gap-5 md:grid-cols-[1fr_360px]">
@@ -77,47 +189,47 @@ export function GeneralPage() {
                 <FolderOpenIcon className="size-4 text-accent-fg" />
                 Parked directories
               </div>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => toast.info("Directory picker is not wired yet.")}
-              >
+              <Button variant="outline" size="sm" onClick={() => void addPath()}>
                 <PlusIcon data-icon="inline-start" />
                 Add path
               </Button>
             </div>
             <p className="mb-4 text-[12.5px] text-mute">
-              Every project inside these folders is automatically served as{" "}
-              <span className="font-mono text-accent-fg">name{TLD_LABELS[tld]}</span>
+              Projects served as{" "}
+              <span className="font-mono text-accent-fg">name{TLD_LABELS[settings.tld]}</span>.
+              Paths are saved in Lair local settings.
             </p>
 
             <div className="overflow-hidden rounded-xl border border-line">
-              {paths.map((path) => (
-                <div
-                  key={path.id}
-                  className="group flex items-center gap-3 border-b border-line bg-surface2 px-4 py-3 transition last:border-0 hover:bg-surface3"
-                >
-                  <FolderOpenIcon className="size-4 shrink-0 text-mute" />
-                  <span className="flex-1 truncate font-mono text-[12.5px]">
-                    {path.path}
-                  </span>
-                  <span className="text-[11px] text-mute">
-                    {path.sites} site{path.sites === 1 ? "" : "s"}
-                  </span>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    aria-label={`Remove ${path.path}`}
-                    className="opacity-0 transition group-hover:opacity-100"
-                    onClick={() => {
-                      setPaths((prev) => prev.filter((item) => item.id !== path.id));
-                      toast.warning("Path removed.");
-                    }}
-                  >
-                    <XIcon />
-                  </Button>
+              {paths.length === 0 ? (
+                <div className="px-4 py-8 text-center text-[11.5px] text-mute">
+                  No folders added.
                 </div>
-              ))}
+              ) : (
+                paths.map((path) => (
+                  <div
+                    key={path.id}
+                    className="group flex items-center gap-3 border-b border-line bg-surface2 px-4 py-3 transition last:border-0 hover:bg-surface3"
+                  >
+                    <FolderOpenIcon className="size-4 shrink-0 text-mute" />
+                    <span className="flex-1 truncate font-mono text-[12.5px]">
+                      {path.path}
+                    </span>
+                    <span className="text-[11px] text-mute">
+                      {path.sites} site{path.sites === 1 ? "" : "s"}
+                    </span>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Remove ${path.path}`}
+                      className="opacity-0 transition group-hover:opacity-100"
+                      onClick={() => removePath(path.id)}
+                    >
+                      <XIcon />
+                    </Button>
+                  </div>
+                ))
+              )}
             </div>
           </Card>
 
@@ -128,14 +240,14 @@ export function GeneralPage() {
             </div>
             <SettingRow
               label="Launch at login"
-              description="Start Lair automatically when you sign in"
+              description="Preference saved in Lair (native integration unavailable in this build)"
             >
               <Switch checked={settings.login} onCheckedChange={toggle("login")} />
             </SettingRow>
             <Separator />
             <SettingRow
               label="Auto-start services"
-              description="Bring every installed service up when Lair launches"
+              description="Preferencia guardada en Lair"
             >
               <Switch
                 checked={settings.autostart}
@@ -145,14 +257,14 @@ export function GeneralPage() {
             <Separator />
             <SettingRow
               label="Show in menu bar"
-              description="Keep the quick-access icon in the system tray"
+              description="Preferencia guardada en Lair"
             >
               <Switch checked={settings.menubar} onCheckedChange={toggle("menubar")} />
             </SettingRow>
             <Separator />
             <SettingRow
               label="Automatic updates"
-              description="Download new Lair versions in the background"
+              description="Controls whether electron-updater downloads new versions"
             >
               <Switch checked={settings.updates} onCheckedChange={toggle("updates")} />
             </SettingRow>
@@ -161,12 +273,14 @@ export function GeneralPage() {
               <div>
                 <Label className="text-[13.5px] font-medium">Local TLD</Label>
                 <div className="mt-0.5 text-[12px] text-mute">
-                  Domain suffix used for all local sites
+                  Sufijo mostrado para los sitios locales
                 </div>
               </div>
               <Select
-                value={tld}
-                onValueChange={(value) => setTld(value as keyof typeof TLD_LABELS)}
+                value={settings.tld}
+                onValueChange={(value) =>
+                  persist({ ...settings, tld: value as keyof typeof TLD_LABELS })
+                }
                 items={TLD_LABELS}
               >
                 <SelectTrigger className="w-32 font-mono" aria-label="Local TLD">
@@ -188,34 +302,83 @@ export function GeneralPage() {
 
         <div className="flex flex-col gap-5">
           <Card className="p-5">
-            <div className="mb-4 flex items-center gap-2 text-[14px] font-semibold">
-              <CrownIcon className="size-4 text-pro" />
-              Lair Pro license
+            <div className="mb-1 flex items-center gap-2 text-[14px] font-semibold">
+              <RefreshCwIcon className="size-4 text-accent-fg" />
+              Tool updates
             </div>
-            <div className="mb-4 rounded-xl border border-ok/25 bg-ok/8 p-4">
-              <div className="mb-2 flex items-center gap-2">
-                <CheckCircle2Icon className="size-4 text-ok" />
-                <span className="text-[13px] font-bold text-ok">License active</span>
-              </div>
-              <div className="flex flex-col gap-1 text-[12.5px] text-ink2">
-                <div>dev@lair.local</div>
-                <div className="font-mono text-[11.5px] text-mute">
-                  LAIR-PRO-7F2A-9C1E
+            <p className="mb-3 text-[11.5px] text-mute">
+              PHP, Node, Composer, Laravel Installer and services — compared with the
+              signed catalog.
+            </p>
+            <Button
+              variant="outline"
+              className="w-full"
+              disabled={checkingTools}
+              onClick={() => {
+                setCheckingTools(true);
+                void window.lair.updates
+                  .check()
+                  .then((result) => {
+                    setToolUpdates(result);
+                    if (!result.ok) toast.error(result.error ?? "No se pudo comprobar.");
+                    else if (result.updates.length === 0) toast.success("Everything is up to date.");
+                  })
+                  .finally(() => setCheckingTools(false));
+              }}
+            >
+              {checkingTools ? (
+                <Loader2Icon className="animate-spin" data-icon="inline-start" />
+              ) : (
+                <RefreshCwIcon data-icon="inline-start" />
+              )}
+              Check updates
+            </Button>
+            <div className="mt-3 flex flex-col gap-1.5">
+              {!toolUpdates.ok ? (
+                <div className="text-[11px] text-warn">
+                  {toolUpdates.error ?? "Catalog unavailable."}
                 </div>
-                <div className="text-[11.5px] text-mute">Renews Nov 30, 2027</div>
-              </div>
+              ) : toolUpdates.updates.length === 0 ? (
+                <div className="text-[11px] text-mute">Sin novedades.</div>
+              ) : (
+                toolUpdates.updates.map((item) => (
+                  <div
+                    key={item.package}
+                    className="flex items-center gap-2 rounded-lg border border-line bg-surface2 px-3 py-2"
+                  >
+                    <span className="min-w-0 flex-1 truncate font-mono text-[11px]">
+                      {item.package} · {item.current} → {item.latest}
+                    </span>
+                    <StatusBadge tone={item.kind === "update" ? "warn" : "info"}>
+                      {item.kind === "update" ? "Update" : "Available"}
+                    </StatusBadge>
+                  </div>
+                ))
+              )}
             </div>
-            <div className="flex gap-2">
-              <Button variant="outline" className="flex-1">
-                Manage
-              </Button>
-              <Button
-                variant="destructive"
-                onClick={() => toast.warning("License deactivated.")}
-              >
-                Deactivate
-              </Button>
+          </Card>
+
+          <Card className="p-5">
+            <div className="mb-3 flex items-center gap-2 text-[14px] font-semibold">
+              <PowerIcon className="size-4 text-accent-fg" />
+              Runtime usage
             </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <StatTile label="Lair RAM" value={`${metrics?.rssMb ?? "—"} MB`} />
+              <StatTile label="JS heap" value={`${metrics?.heapMb ?? "—"} MB`} />
+              <StatTile
+                label="Uptime"
+                value={
+                  metrics
+                    ? `${Math.floor(metrics.uptimeSec / 60)}m ${metrics.uptimeSec % 60}s`
+                    : "—"
+                }
+              />
+              <StatTile label="GPU" value={metrics?.gpu ?? "—"} />
+            </div>
+            <p className="mt-3 text-[11px] text-mute">
+              Memory of the Lair main process and Electron renderer; no system-wide data.
+            </p>
           </Card>
 
           <Card className="p-5">
@@ -224,17 +387,19 @@ export function GeneralPage() {
               About
             </div>
             <div className="flex flex-col gap-1.5 font-mono text-[12.5px] text-mute">
-              <div>Lair 1.0.0 (build 2026.11.30)</div>
-              <div>Electron · React 19 · webpack</div>
-              <div>PHP-FPM · Nginx · dnsmasq</div>
+              <div>Lair {appVersion}</div>
+              <div>{platform}</div>
+              <div>devenv {devenvVersion || "not available"}</div>
+              <div>Electron · React · webpack</div>
             </div>
             <Button
               variant="outline"
               className="mt-4 w-full"
-              onClick={() => toast.success("Lair 1.0.0 is the latest version.")}
+              disabled={update.status === "checking" || update.status === "downloading"}
+              onClick={() => void window.lair.checkForUpdates()}
             >
               <RefreshCwIcon data-icon="inline-start" />
-              Check for updates
+              {updateLabel}
             </Button>
           </Card>
         </div>

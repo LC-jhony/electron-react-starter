@@ -1,6 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { DownloadIcon, PaperclipIcon, SearchIcon, Trash2Icon } from "lucide-react";
+import {
+  CopyIcon,
+  DownloadIcon,
+  PaperclipIcon,
+  SearchIcon,
+  Trash2Icon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -13,8 +19,68 @@ import {
 } from "@/components/ui/empty";
 import { PageHeader } from "@/components/lair/PageHeader";
 import { StatTile } from "@/components/lair/StatTile";
-import { mailMessages, type MailMessage } from "@/data/lair";
 import { cn } from "@/lib/utils";
+
+// Matches the Go CLI's built-in catcher (internal/engine/mail.go).
+const SMTP_PORT = 2525;
+
+function smtpEnv(port: number): string {
+  return [
+    "MAIL_MAILER=smtp",
+    "MAIL_HOST=127.0.0.1",
+    `MAIL_PORT=${port}`,
+    "MAIL_USERNAME=lair",
+    "MAIL_PASSWORD=null",
+    "MAIL_SCHEME=null",
+    "",
+  ].join("\n");
+}
+
+type ViewMail = {
+  id: string;
+  subject: string;
+  from: string;
+  to: string;
+  time: string;
+  read: boolean;
+  html: string;
+  text: string;
+  headers: [string, string][];
+  attachments: { name: string; size: string }[];
+  raw: string;
+};
+
+function toView(mail: LairCapturedMail, read: boolean): ViewMail {
+  const split = mail.raw.indexOf("\r\n\r\n");
+  const headerText = split >= 0 ? mail.raw.slice(0, split) : mail.raw;
+  const headers = headerText
+    .split(/\r?\n/)
+    .filter((line) => line.includes(":"))
+    .map((line): [string, string] => {
+      const index = line.indexOf(":");
+      return [line.slice(0, index), line.slice(index + 1).trim()];
+    });
+  const htmlMatch = /<html[\s\S]*?<\/html>|<body[\s\S]*?<\/body>/i.exec(mail.body);
+  return {
+    id: mail.id,
+    subject: mail.subject,
+    from: mail.from,
+    to: mail.to,
+    time: mail.date || "--:--",
+    read,
+    html: htmlMatch ? htmlMatch[0] : `<pre style="font:13px monospace;white-space:pre-wrap">${escapeHtml(mail.body)}</pre>`,
+    text: mail.body,
+    headers,
+    attachments: mail.attachments.map((name) => ({ name, size: "attached" })),
+    raw: mail.raw,
+  };
+}
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>]/g, (char) =>
+    char === "&" ? "&amp;" : char === "<" ? "&lt;" : "&gt;",
+  );
+}
 
 const TABS = [
   { id: "html", label: "HTML" },
@@ -27,10 +93,31 @@ const TABS = [
 type TabId = (typeof TABS)[number]["id"];
 
 export function MailPage() {
-  const [messages, setMessages] = useState<MailMessage[]>(mailMessages);
-  const [selectedId, setSelectedId] = useState<string | null>(mailMessages[0].id);
+  const [messages, setMessages] = useState<ViewMail[]>([]);
+  const [readIds, setReadIds] = useState<Set<string>>(new Set());
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [tab, setTab] = useState<TabId>("html");
   const [query, setQuery] = useState("");
+  const [smtp, setSmtp] = useState<{ running: boolean; port: number; error?: string }>({
+    running: false,
+    port: SMTP_PORT,
+  });
+
+  const refresh = async () => {
+    const [inbox, status] = await Promise.all([
+      window.lair.mail.list(),
+      window.lair.mail.status(),
+    ]);
+    setSmtp(status);
+    setMessages(inbox.map((mail) => toView(mail, readIds.has(mail.id))));
+    setSelectedId((current) => current ?? inbox[0]?.id ?? null);
+  };
+
+  useEffect(() => {
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 2000);
+    return () => window.clearInterval(timer);
+  }, [readIds]);
 
   const filtered = useMemo(
     () =>
@@ -62,19 +149,21 @@ export function MailPage() {
             <Button
               variant="outline"
               onClick={() => {
-                void navigator.clipboard.writeText("127.0.0.1:1025");
+                void navigator.clipboard.writeText(`127.0.0.1:${smtp.port}`);
                 toast.success("SMTP address copied.");
               }}
             >
               <PaperclipIcon data-icon="inline-start" />
-              SMTP 127.0.0.1:1025
+              SMTP 127.0.0.1:{smtp.port} · {smtp.running ? "listening" : "stopped"}
             </Button>
             <Button
               variant="destructive"
               onClick={() => {
-                setMessages([]);
-                setSelectedId(null);
-                toast.warning("Inbox cleared.");
+                void window.lair.mail.clear().then(() => {
+                  setMessages([]);
+                  setSelectedId(null);
+                  toast.warning("Inbox cleared.");
+                });
               }}
             >
               <Trash2Icon data-icon="inline-start" />
@@ -88,10 +177,33 @@ export function MailPage() {
         <StatTile label="Messages" value={String(messages.length)} />
         <StatTile label="Unread" value={String(unread)} />
         <StatTile label="Attachments" value={String(attachments)} />
-        <StatTile label="Capture port" value="1025" />
+        <StatTile label="Capture port" value={String(smtp.port)} />
       </div>
 
-      <Card className="grid gap-0 overflow-hidden p-0 md:h-[calc(100vh-330px)] md:min-h-[460px] md:grid-cols-[300px_1fr]">
+      <Card className="mb-4 flex flex-wrap items-start gap-3 border-line bg-surface2 p-3">
+        <div className="min-w-0 flex-1">
+          <div className="text-[10px] font-semibold tracking-wider text-mute uppercase">
+            Laravel .env configuration
+          </div>
+          <pre className="mt-1.5 overflow-x-auto font-mono text-[11px] leading-[1.6] text-ink">
+            {smtpEnv(smtp.port)}
+          </pre>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          className="shrink-0"
+          onClick={() => {
+            void navigator.clipboard.writeText(smtpEnv(smtp.port));
+            toast.success(".env configuration copied.");
+          }}
+        >
+          <CopyIcon data-icon="inline-start" />
+          Copy .env
+        </Button>
+      </Card>
+
+      <Card className="grid gap-0 overflow-hidden p-0 md:h-[calc(100vh-480px)] md:min-h-[380px] md:grid-cols-[300px_1fr]">
         <div className="flex min-h-0 flex-col border-b border-line md:border-r md:border-b-0">
           <div className="shrink-0 border-b border-line p-2.5">
             <div className="relative">
@@ -129,6 +241,7 @@ export function MailPage() {
                     onClick={() => {
                       setSelectedId(message.id);
                       setTab("html");
+                      setReadIds((prev) => new Set(prev).add(message.id));
                       setMessages((prev) =>
                         prev.map((item) =>
                           item.id === message.id ? { ...item, read: true } : item,
@@ -190,13 +303,15 @@ export function MailPage() {
                     className="hover:text-bad"
                     aria-label="Delete message"
                     onClick={() => {
-                      setMessages((prev) =>
-                        prev.filter((item) => item.id !== selected.id),
-                      );
-                      setSelectedId(
-                        messages.find((item) => item.id !== selected.id)?.id ?? null,
-                      );
-                      toast.warning("Message deleted.");
+                      void window.lair.mail.delete(selected.id).then(() => {
+                        setMessages((prev) =>
+                          prev.filter((item) => item.id !== selected.id),
+                        );
+                        setSelectedId(
+                          messages.find((item) => item.id !== selected.id)?.id ?? null,
+                        );
+                        toast.warning("Message deleted.");
+                      });
                     }}
                   >
                     <Trash2Icon />
@@ -281,7 +396,11 @@ export function MailPage() {
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => toast.info("Attachment downloaded.")}
+                            onClick={() => {
+                              void window.lair.mail.open(selected.id).then((result) => {
+                                if (!result.ok) toast.error(result.error ?? "No se pudo abrir.");
+                              });
+                            }}
                           >
                             <DownloadIcon data-icon="inline-start" />
                             Download

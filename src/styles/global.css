@@ -281,3 +281,40 @@
     transform: scale(1.25);
   }
 }
+
+/* Narrow windows: compact icon rail, same visual language as Lair. */
+@media (max-width: 860px) {
+  .lair-sidebar {
+    width: 64px;
+  }
+  .lair-sidebar-label,
+  .lair-sidebar-meta {
+    display: none;
+  }
+  .lair-sidebar nav {
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .lair-sidebar nav button {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .lair-sidebar > div:first-child {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .lair-sidebar > div:last-child > button {
+    justify-content: center;
+    padding-left: 0;
+    padding-right: 0;
+  }
+}
+
+@media (max-width: 620px) {
+  .page-in {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+}

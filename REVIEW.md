@@ -1,65 +1,65 @@
-# Revisión de la interfaz Lair — 2026-12-02
+# Lair UI review — 2026-12-04
 
-Revisión del proyecto `/home/jhony/Lair/lair` (Electron + React 19 + TypeScript + Tailwind v4, webpack).
-**No se modificó código.** Este documento registra el estado y los hallazgos para decidir la
-integración con `devenv` (el publicador de binarios en `/home/jhony/Lair/devenv`).
+Scope: `/home/jhony/Lair/lair` (Electron + React 19 + TypeScript + Tailwind CSS v4 + webpack).
+This document records the current architecture, verified behavior and known limitations. It is
+written in English, like the UI and the rest of the documentation.
 
-## Qué es
+## What it is
 
-Panel de control estilo Laravel Herd para desarrollo local: Sites, PHP, Node, Services
-(MySQL/MariaDB/PostgreSQL/Redis/Meilisearch/MinIO), Databases (editor SQL + ERD), Certificates,
-Terminal, Backups, Expose, Dumps, Mail y Logs. Diseño propio "Lair" sobre shadcn/ui (`base-nova`
-+ Base UI). 13 pantallas implementadas, sin rutas placeholder.
+A Laravel-Herd-style local development control panel. Screens: Sites, New site, PHP, Node,
+Services, Databases, Certificates, Terminal, Backups, Expose, Dumps, Mail, Logs and General.
+A first-run installer window prepares the machine before the main window opens.
 
-## Estado de salud (verificado)
+## Verified state
 
-| Chequeo | Resultado |
+| Check | Result |
 |---|---|
-| `npx tsc --noEmit` | ✅ 0 errores (strict) |
-| `npm run build` | ✅ compila; solo warnings de tamaño de bundle (main 664 KiB, renderer 570 KiB) |
-| `AGENTS.md` | ✅ muy completo: arquitectura, gotchas, convenciones |
-| Git | ⚠️ 2 commits (starter + licencia); casi todo el código Lair sin commitear |
+| `npx tsc --noEmit` | 0 errors in strict mode |
+| `npm run build` | Both bundles compile; only bundle-size warnings |
+| `npm run sync:lair` | Go `lair` CLI builds into `resources/bin/lair` |
+| `npm run package` | Linux AppImage builds successfully |
+| CDP walkthrough | All screens open with no runtime exceptions |
+| Laravel creation | `lair new prueba-lair-cd …` completed and registered a `.test` host |
 
-## Arquitectura
+## Architecture
 
-- `src/main.ts` → `webpack.main.js` → `dist/main/bundle.js` (proceso main de Electron, ventana frameless, tema, ciclo de vida).
-- `src/renderer.tsx` → `webpack.renderer.js` → `dist/renderer/` (React: App.tsx + páginas + componentes).
-- `src/data/lair.ts`: **todos los datos son demo** (services, sites, phpVersions, nodeVersions, logs, dumps, mail, dbConnections, certificates, backups).
-- Sin test runner, linter ni formatter (deliberado, según AGENTS.md).
+- `src/main.ts` → `webpack.main.js` → `dist/main/bundle.js`: main process, frameless window, tray
+  menu, IPC handlers, Caddy supervisor, SMTP capture, autoUpdater.
+- `src/renderer.tsx` → `webpack.renderer.js` → `dist/renderer/`: React root, global providers and
+  conditional installer route (`?installer=1`).
+- `src/lib/devenv.ts`: signed-manifest verification, downloads, installs, version checks.
+- `src/lib/runtime.ts`: runtime events, captured mail, backups and persisted settings.
+- `src/data/lair.ts`: shared types, navigation metadata and static tool catalogs. No demo records
+  are rendered by the UI.
 
-## Hallazgos clave
+## Key behaviors
 
-### 🔴 1. Todo es demo data — no hay backend real
-Ningún botón ejecuta procesos reales: "Install version", "Start all", "Apply & restart PHP",
-"Install service" → `toast("... is not wired yet")`. Aquí es donde entra `devenv`.
+- **No demo data.** Sites, services, databases, mail, logs and metrics come from real APIs or
+  `userData` settings. Empty states are shown when no data exists.
+- **Signed catalog first.** devenv assets are installed only after `devenv release verify` succeeds
+  and `sha256` matches. When the catalog is missing, the UI reports the error.
+- **Caddy owns TLS.** `.test` hosts use `tls internal`; certificates and trust are read from the
+  Caddy data directory. Per-certificate trust buttons were removed because trust is CA-wide.
+- **New site is a full page.** It validates input, lists only installed database services, streams
+  `lair new` progress, registers the site and reloads Caddy.
+- **Tray menu is the status surface.** It compactly shows PHP, Node, Composer, active service,
+  Caddy, service counts, sites, RAM and updates. There is no second floating window.
 
-### 🔴 2. No hay canal main↔renderer (preload/IPC)
-`nodeIntegration:false`, `contextIsolation:true`, **sin preload**. El renderer no puede ejecutar
-comandos del sistema. Para administrar binarios con `devenv` hará falta:
-- `src/preload.ts` con `contextBridge` → `window.lair.run(...)`.
-- Handlers `ipcMain.handle("devenv:*", ...)` en `main.ts`.
-- Tipos de `window.lair` en `global.d.ts`.
+## Known limitations
 
-### 🟠 3. Datos duplicados con devenv
-`lair` hardcodea `phpVersions` (8.5.0, 8.4.14…) y `nodeVersions` (24.11.0, 22.21.1…). `devenv`
-genera manifiestos con esas versiones. La interfaz debería leer los manifiestos/`versions.json`
-de devenv para mostrar versiones reales sin tocar código cuando salga una nueva.
+- The upstream devenv GitHub release currently returns HTTP 404 for `manifest.json`; installs from
+  devenv stay disabled with an explicit message until that catalog is published.
+- Public tunnels require an external provider; Expose shows only real Caddy-served local hosts.
+- `launch at login` and `menu bar` are saved preferences; native OS integration is not wired.
+- electron-builder 26.15.3 rejects `desktopName` in the schema, so `WM_CLASS` association with the
+  bundled `.desktop` file is not enforced. The AppImage and its icon still build correctly.
+- The Go CLI logs a few Spanish stage strings; `projectPhase()` matches them but emits English
+  labels to the UI.
 
-### 🟠 4. Tipos duplicados
-`Service`, `Site`, `PhpVersion`… son tipos TS que deberían reflejar el contrato de datos de devenv
-(packages, versions, canales). Conviene un contrato JSON común (devenv ya exporta
-`versions.json`, manifiestos firmados y el comando `devenv release plan/check`).
+## Conventions
 
-### 🟢 5. Menores
-- Port 3000 duplicado (main.ts + webpack.renderer.js) — documentado en AGENTS.md.
-- Bundle grande: code-splitting por página posible, no urgente para desktop.
-- La página General es la candidata natural para el dashboard de gestión de devenv.
-
-## Camino de integración propuesto (a decidir)
-
-1. **Preload + IPC**: `window.lair.run(devenv ...)` → ejecutar `devenv setup laravel-cli`,
-   `devenv release plan`, `devenv release check` desde los botones reales.
-2. **Contrato de datos**: tipos TS generados desde devenv; la interfaz consume los manifiestos
-   (stable/beta/experimental) o `versions.json` para listar versiones instalables/instaladas.
-3. **Gestión de binarios**: reemplazar el demo de `phpVersions`/`nodeVersions` por la salida de
-   devenv, con estado por plataforma (Windows/macOS/Linux) y los scripts `packages/<tool>/`.
+- All new user-facing text, comments and docs must be in English.
+- New main↔renderer channels go through `preload.ts` and `global.d.ts`, never through
+  `nodeIntegration`.
+- Webpack configs are CommonJS; package.json has no `"type"` field.
+- Console-style surfaces intentionally use inline dark hex colors instead of theme tokens.
