@@ -1,0 +1,7 @@
+{
+  "build": "npm run build",
+  "args": [".", "--no-sandbox"],
+  "env": {
+    "NODE_ENV": "production"
+  }
+}
