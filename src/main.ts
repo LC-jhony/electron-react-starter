@@ -1257,10 +1257,14 @@ app.whenReady().then(() => {
     setTimeout(() => {
       void (async () => {
         try {
-          const feed = await fetch("https://github.com/LC-jhony/lair/releases.atom", {
-            signal: AbortSignal.timeout(5_000),
-          });
-          if (feed.ok) await autoUpdater.checkForUpdates();
+          const response = await fetch(
+            "https://api.github.com/repos/LC-jhony/lair/releases?per_page=1",
+            { signal: AbortSignal.timeout(5_000) },
+          );
+          const releases = response.ok ? await response.json() : [];
+          if (Array.isArray(releases) && releases.length > 0) {
+            await autoUpdater.checkForUpdates();
+          }
         } catch {
           // No feed or no network: updates are optional.
         }
