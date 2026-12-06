@@ -98,8 +98,10 @@ const MANIFEST_FILES: Record<Channel, string> = {
   experimental: "manifest-experimental.json",
 };
 
+// The "latest release" is often a tool release (e.g. node-26.14.0) without
+// manifest assets, so use the stable manifests branch documented by devenv.
 const DEFAULT_MANIFEST_BASE =
-  "https://github.com/LC-jhony/devenv/releases/latest/download";
+  "https://raw.githubusercontent.com/LC-jhony/devenv/manifests";
 
 const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/i;
 const MAX_OUTPUT = 4 * 1024 * 1024;
@@ -250,40 +252,48 @@ export function normalizeChannel(channel: unknown): Channel {
 async function fetchBytes(
   url: string,
   onProgress?: (percent: number) => void,
+  timeoutMs = 30_000,
 ): Promise<Buffer> {
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      redirect: "follow",
-      signal: AbortSignal.timeout(30_000),
-      headers: { "user-agent": `Lair/${app.getVersion()}` },
-    });
-  } catch (error) {
-    throw new Error(
-      `could not download ${url}: ${error instanceof Error ? error.message : "network error"}`,
-    );
-  }
-  if (!response.ok) throw new Error(`${url} responded with HTTP ${response.status}`);
+  let lastError: Error | null = null;
+  // One retry covers transient network drops without tripling a long download.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch(url, {
+        redirect: "follow",
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { "user-agent": `Lair/${app.getVersion()}` },
+      });
+      if (!response.ok) {
+        // HTTP errors are deterministic: retrying would not help.
+        throw new Error(`${url} responded with HTTP ${response.status}`);
+      }
 
-  // Sin cuerpo en streaming (o sin callback) mantenemos el comportamiento original.
-  if (!onProgress || !response.body) {
-    return Buffer.from(await response.arrayBuffer());
-  }
+      // Sin cuerpo en streaming (o sin callback) mantenemos el comportamiento original.
+      if (!onProgress || !response.body) {
+        return Buffer.from(await response.arrayBuffer());
+      }
 
-  const total = Number(response.headers.get("content-length") ?? 0);
-  const reader = response.body.getReader();
-  const chunks: Buffer[] = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (value) {
-      chunks.push(Buffer.from(value));
-      received += value.byteLength;
+      const total = Number(response.headers.get("content-length") ?? 0);
+      const reader = response.body.getReader();
+      const chunks: Buffer[] = [];
+      let received = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(Buffer.from(value));
+          received += value.byteLength;
+        }
+        if (total > 0) onProgress(Math.min(99, Math.round((received / total) * 100)));
+      }
+      return Buffer.concat(chunks);
+    } catch (error) {
+      lastError = error instanceof Error ? error : new Error(String(error));
+      if (lastError.message.includes("responded with HTTP")) throw lastError;
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 500));
     }
-    if (total > 0) onProgress(Math.min(99, Math.round((received / total) * 100)));
   }
-  return Buffer.concat(chunks);
+  throw new Error(`could not download ${url}: ${lastError?.message ?? "network error"}`);
 }
 
 /**
@@ -447,8 +457,11 @@ export async function installTool(
     tempDir = fs.mkdtempSync(path.join(toolsDir(), ".download-"));
     const archive = path.join(tempDir, path.basename(new URL(target.url).pathname) || "asset");
     report("download", 8, "Downloading package");
-    const bytes = await fetchBytes(target.url, (percent) =>
-      report("download", 8 + Math.round(percent * 0.8), "Downloading package"),
+    // Tool assets are tens of MB; a 30s cap aborts them on slower links.
+    const bytes = await fetchBytes(
+      target.url,
+      (percent) => report("download", 8 + Math.round(percent * 0.8), "Downloading package"),
+      10 * 60_000,
     );
     fs.writeFileSync(archive, bytes);
     report("verify", 90, "Comprobando sha256");

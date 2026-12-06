@@ -20,6 +20,11 @@ fs.mkdirSync(targetDir, { recursive: true });
 
 let source = candidates.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
 
+if (!source && fs.existsSync(target) && fs.statSync(target).isFile()) {
+  console.log(`✓ lair ya sincronizado (sin fuente disponible): ${target}`);
+  process.exit(0);
+}
+
 if (!source) {
   const repo = path.join(home, "Descargas", "lair_0000000-main");
   if (!fs.existsSync(path.join(repo, "go.mod"))) {

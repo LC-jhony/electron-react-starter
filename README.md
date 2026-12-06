@@ -65,8 +65,10 @@ types live in `src/global.d.ts`.
 
 ## Signed manifests
 
-`src/lib/devenv.ts` downloads `manifest[-channel].json`, `.sig` and `manifest.pub` from the devenv
-GitHub releases and asks the packaged binary to verify the signature before reading any entry.
+`src/lib/devenv.ts` downloads `manifest[-channel].json`, `.sig` and `manifest.pub` from the stable
+`manifests` branch of devenv (the default base; `LAIR_MANIFEST_BASE` overrides it) and asks the
+packaged binary to verify the signature before reading any entry. Do not point it at
+`releases/latest/download`: that can resolve to a tool release without manifest assets.
 Assets are downloaded, checked with `sha256`, unpacked into `userData/tools/<pkg>/<version>` and
 recorded in `userData/devenv/state.json`. Override the manifest base with `LAIR_MANIFEST_BASE`.
 While the upstream repo does not publish manifests, the UI shows an explicit error instead of fake data.
@@ -87,6 +89,6 @@ While the upstream repo does not publish manifests, the UI shows an explicit err
 1. Update the Go `lair` binary source if needed, then run `npm run sync:lair`.
 2. `npm run sync:devenv`.
 3. Push a `v*` tag; `.github/workflows/release.yml` builds NSIS/DMG/AppImage and publishes the release.
-4. Set `build.publish.owner` in `package.json` to your GitHub user/org before the first release.
+4. `build.publish` points at `LC-jhony/lair`; change `owner`/`repo` if you fork the project.
 
 > Packaging on Windows requires Visual Studio build tools and an administrator terminal the first time.

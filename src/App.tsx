@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { BackdropGlow, Header } from "@/components/lair/Header";
 import { CommandPalette } from "@/components/lair/CommandPalette";
 import { Sidebar } from "@/components/lair/Sidebar";
@@ -16,6 +16,7 @@ import { PhpPage } from "@/pages/PhpPage";
 import { ServicesPage } from "@/pages/ServicesPage";
 import { SitesPage } from "@/pages/SitesPage";
 import { TerminalPage } from "@/pages/TerminalPage";
+import { installedServices } from "@/data/catalog";
 import { type NavPage, type Service } from "@/data/lair";
 
 function PageContent({
@@ -26,6 +27,7 @@ function PageContent({
   terminalSite,
   onSetAllServices,
   onRemoveService,
+  onInstalled,
   onNavigate,
   onNewSite,
 }: {
@@ -36,6 +38,7 @@ function PageContent({
   terminalSite: string;
   onSetAllServices: (status: "running" | "stopped") => void;
   onRemoveService: (id: string) => void;
+  onInstalled: () => void;
   onNavigate: (page: NavPage) => void;
   onNewSite: () => void;
 }) {
@@ -51,6 +54,7 @@ function PageContent({
           onToggle={onToggleService}
           onSetAll={onSetAllServices}
           onRemove={onRemoveService}
+          onInstalled={onInstalled}
         />
       );
     case "php":
@@ -119,6 +123,27 @@ export default function App() {
     setServices((prev) => prev.filter((service) => service.id !== id));
   };
 
+  const refreshServices = useCallback(async () => {
+    try {
+      const tools = await window.lair.devenv.installed();
+      const next = installedServices(tools);
+      setServices((previous) =>
+        next.map((service) => {
+          const old = previous.find((item) => item.id === service.id);
+          return old
+            ? { ...service, status: old.status, startedAt: old.startedAt }
+            : service;
+        }),
+      );
+    } catch {
+      // Keep the current list when devenv state cannot be read.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshServices();
+  }, [refreshServices]);
+
   useEffect(() => {
     void window.lair.services.report(
       services.map((service) => ({
@@ -169,6 +194,7 @@ export default function App() {
                   terminalSite={terminalSite}
                   onSetAllServices={setAllServices}
                   onRemoveService={removeService}
+                  onInstalled={() => void refreshServices()}
                   onNavigate={setPage}
                   onNewSite={() => setNewSiteOpen(true)}
                 />

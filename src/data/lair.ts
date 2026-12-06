@@ -47,7 +47,7 @@ export type Service = {
   id: string;
   type: string;
   version: string;
-  category: "db" | "cache" | "search" | "storage";
+  category: "db" | "cache" | "search" | "storage" | "web";
   port: number;
   status: ServiceStatus;
   startedAt: number;

@@ -29,10 +29,10 @@
     },
     "files": [
       "dist/**/*",
-      "resources/icon.png",
-      "resources/bin/**/*"
+      "resources/icon.png"
     ],
     "extraResources": [
+      { "from": "resources/bin", "to": "bin" },
       { "from": "resources/lair.desktop", "to": "lair.desktop" },
       { "from": "resources/lair.svg", "to": "lair.svg" },
       { "from": "resources/logo-dark.svg", "to": "logo-dark.svg" },
@@ -51,7 +51,7 @@
     },
     "publish": {
       "provider": "github",
-      "owner": "TU-USUARIO",
+      "owner": "LC-jhony",
       "repo": "lair",
       "releaseType": "release"
     },

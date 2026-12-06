@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   CopyIcon,
@@ -30,6 +30,11 @@ import {
 import { PageHeader } from "@/components/lair/PageHeader";
 import { StatTile } from "@/components/lair/StatTile";
 import { StatusPill } from "@/components/lair/StatusBadge";
+import {
+  SERVICE_CATALOG,
+  serviceDefinition,
+  type ServiceDefinition,
+} from "@/data/catalog";
 import type { Service } from "@/data/lair";
 import { cn } from "@/lib/utils";
 
@@ -39,40 +44,27 @@ const CATEGORIES = [
   { id: "cache", label: "Cache & queues" },
   { id: "search", label: "Search" },
   { id: "storage", label: "Storage" },
+  { id: "web", label: "Web" },
 ] as const;
 
 type CategoryId = (typeof CATEGORIES)[number]["id"];
 
-// Package name in the signed devenv catalog for each service.
-const SERVICE_PACKAGES: Record<string, string> = {
-  MySQL: "mysql",
-  MariaDB: "mariadb",
-  PostgreSQL: "postgresql",
-  MongoDB: "mongodb",
-  Redis: "redis",
-  Meilisearch: "meilisearch",
-  MinIO: "minio",
-  Caddy: "caddy",
-};
-
-// Per-service icon and color inside its card.
+// Per-service icon and color inside its card, keyed by devenv package name.
 const SERVICE_VISUALS: Record<string, { icon: LucideIcon; tile: string }> = {
-  MySQL: { icon: DatabaseIcon, tile: "bg-orange-500/15 text-orange-500" },
-  MariaDB: { icon: DatabaseIcon, tile: "bg-sky-500/15 text-sky-500" },
-  PostgreSQL: { icon: DatabaseIcon, tile: "bg-blue-500/15 text-blue-500" },
-  MongoDB: { icon: DatabaseIcon, tile: "bg-emerald-500/15 text-emerald-500" },
-  Redis: { icon: ZapIcon, tile: "bg-red-500/15 text-red-500" },
-  Meilisearch: { icon: SearchIcon, tile: "bg-cyan-500/15 text-cyan-500" },
-  MinIO: { icon: HardDriveIcon, tile: "bg-amber-500/15 text-amber-500" },
-  Caddy: { icon: GlobeIcon, tile: "bg-violet-500/15 text-violet-500" },
+  mysql: { icon: DatabaseIcon, tile: "bg-orange-500/15 text-orange-500" },
+  mariadb: { icon: DatabaseIcon, tile: "bg-sky-500/15 text-sky-500" },
+  postgres: { icon: DatabaseIcon, tile: "bg-blue-500/15 text-blue-500" },
+  mongodb: { icon: DatabaseIcon, tile: "bg-emerald-500/15 text-emerald-500" },
+  redis: { icon: ZapIcon, tile: "bg-red-500/15 text-red-500" },
+  valkey: { icon: ZapIcon, tile: "bg-amber-500/15 text-amber-500" },
+  meilisearch: { icon: SearchIcon, tile: "bg-cyan-500/15 text-cyan-500" },
+  typesense: { icon: SearchIcon, tile: "bg-teal-500/15 text-teal-500" },
+  rustfs: { icon: HardDriveIcon, tile: "bg-amber-500/15 text-amber-500" },
+  caddy: { icon: GlobeIcon, tile: "bg-violet-500/15 text-violet-500" },
 };
 
 function packageFor(type: string): string {
-  return SERVICE_PACKAGES[type] ?? type.toLowerCase();
-}
-
-function versionFor(version: string): string {
-  return version.split(/\s+/)[0];
+  return serviceDefinition(type)?.package ?? type.toLowerCase();
 }
 
 export function agoLabel(ms: number) {
@@ -84,65 +76,158 @@ export function agoLabel(ms: number) {
   return `${Math.floor(hours / 24)}d ${hours % 24}h`;
 }
 
+type ServiceRow = {
+  definition: ServiceDefinition;
+  service: Service;
+  availableTool?: LairToolVersion;
+};
+
 export function ServicesPage({
   services,
   onToggle,
   onSetAll,
   onRemove,
+  onInstalled,
 }: {
   services: Service[];
   onToggle: (id: string) => void;
   onSetAll: (status: "running" | "stopped") => void;
   onRemove: (id: string) => void;
+  onInstalled: () => void;
 }) {
   const [category, setCategory] = useState<CategoryId>("all");
   const [query, setQuery] = useState("");
+  const [available, setAvailable] = useState<LairToolVersion[]>([]);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [busy, setBusy] = useState<Record<string, LairInstallProgress | null>>({});
+
+  const refresh = useCallback(async () => {
+    setLoadingCatalog(true);
+    try {
+      const catalog = await window.lair.devenv.available("stable");
+      if (catalog.ok && catalog.versions) {
+        setAvailable(
+          catalog.versions.filter((version) =>
+            SERVICE_CATALOG.some((item) => item.package === version.package),
+          ),
+        );
+        setCatalogError(null);
+      } else {
+        setAvailable([]);
+        setCatalogError(catalog.error ?? "Signed catalog unavailable.");
+      }
+    } catch (cause) {
+      setAvailable([]);
+      setCatalogError(cause instanceof Error ? cause.message : "devenv is unavailable.");
+    } finally {
+      setLoadingCatalog(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
 
   useEffect(
     () =>
       window.lair.devenv.onInstallProgress((progress) => {
-        const service = services.find((item) => packageFor(item.type) === progress.package);
-        if (!service) return;
+        if (!serviceDefinition(progress.package)) return;
         setBusy((previous) => ({
           ...previous,
-          [service.id]: progress.phase === "done" ? null : progress,
+          [progress.package]: progress.phase === "done" ? null : progress,
         }));
       }),
-    [services],
+    [],
   );
 
-  const installService = async (service: Service) => {
-    const name = packageFor(service.type);
-    const version = versionFor(service.version);
+  const installService = async (row: ServiceRow) => {
+    const target = row.availableTool;
+    if (!target) return;
+    const name = row.definition.package;
     setBusy((previous) => ({
       ...previous,
-      [service.id]: { package: name, version, phase: "manifest", percent: 4 },
+      [name]: { package: name, version: target.version, phase: "manifest", percent: 4 },
     }));
     try {
-      const result = await window.lair.devenv.install(name, version, "stable");
+      const result = await window.lair.devenv.install(name, target.version, "stable");
       if (result.ok) {
-        toast.success(`${service.type} ${version} installed.`);
+        toast.success(`${row.definition.label} ${target.version} installed.`);
+        onInstalled();
       } else {
         toast.error(result.error ?? "Install failed.");
       }
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Install failed.");
     } finally {
-      setBusy((previous) => ({ ...previous, [service.id]: null }));
+      setBusy((previous) => ({ ...previous, [name]: null }));
     }
   };
 
-  const list = useMemo(
-    () =>
-      services.filter(
-        (service) =>
-          (category === "all" || service.category === category) &&
-          (!query.trim() ||
-            service.type.toLowerCase().includes(query.trim().toLowerCase())),
-      ),
-    [services, category, query],
+  // The catalog is the source of what can be installed; `services` is the
+  // source of what is already installed. Showing both means the tab is never
+  // empty just because nothing has been installed yet.
+  const rows = useMemo<ServiceRow[]>(() => {
+    const latestFor = (packageName: string) =>
+      available
+        .filter((tool) => tool.package === packageName && !tool.prerelease)
+        .sort((a, b) =>
+          b.version.localeCompare(a.version, undefined, { numeric: true }),
+        )[0];
+
+    const installedByPackage = new Map<string, Service>();
+    for (const service of services) installedByPackage.set(packageFor(service.type), service);
+
+    const result: ServiceRow[] = SERVICE_CATALOG.map((definition) => {
+      const installedService = installedByPackage.get(definition.package);
+      const availableTool = latestFor(definition.package);
+      return {
+        definition,
+        availableTool,
+        service:
+          installedService ?? {
+            id: definition.package,
+            type: definition.label,
+            version: availableTool?.version ?? "",
+            category: definition.category,
+            port: definition.port,
+            status: "stopped",
+            startedAt: 0,
+            stats: [],
+            connection: definition.connection,
+          },
+      };
+    });
+
+    // Keep services coming from older state even if devenv drops them.
+    for (const service of services) {
+      if (serviceDefinition(service.type)) continue;
+      result.push({
+        definition: {
+          package: packageFor(service.type),
+          label: service.type,
+          category: service.category,
+          port: service.port,
+          connection: service.connection,
+          note: "Service from your current setup",
+        },
+        service,
+      });
+    }
+    return result;
+  }, [services, available]);
+
+  const filtered = rows.filter(
+    (row) =>
+      (category === "all" || row.service.category === category) &&
+      (!query.trim() || row.service.type.toLowerCase().includes(query.trim().toLowerCase())),
   );
+
+  const countFor = (id: CategoryId) =>
+    id === "all" ? rows.length : rows.filter((row) => row.service.category === id).length;
+
+  const isInstalled = (row: ServiceRow) =>
+    services.some((service) => packageFor(service.type) === row.definition.package);
 
   return (
     <>
@@ -201,11 +286,19 @@ export function ServicesPage({
             )}
           >
             {item.label}
+            <span className="ml-1 font-mono text-[10px] opacity-70">{countFor(item.id)}</span>
           </Button>
         ))}
+        {loadingCatalog ? <Loader2Icon className="size-3.5 animate-spin text-mute" /> : null}
       </div>
 
-      {list.length === 0 ? (
+      {catalogError ? (
+        <div className="mb-4 rounded-lg border border-warn/25 bg-warn/5 px-4 py-2 text-[11.5px] text-warn">
+          {catalogError} · installs are unavailable until the signed catalog loads.
+        </div>
+      ) : null}
+
+      {filtered.length === 0 ? (
         <Card className="p-0">
           <Empty className="border-0 py-16">
             <EmptyHeader>
@@ -214,27 +307,30 @@ export function ServicesPage({
               </EmptyMedia>
               <EmptyTitle>No services found</EmptyTitle>
               <EmptyDescription>
-                Install a database, cache or search engine to get started.
+                Try another category or search term.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {list.map((service) => {
-            const running = service.status === "running";
-            const visual = SERVICE_VISUALS[service.type] ?? {
+          {filtered.map((row) => {
+            const { definition, service, availableTool } = row;
+            const installedNow = isInstalled(row);
+            const running = installedNow && service.status === "running";
+            const visual = SERVICE_VISUALS[definition.package] ?? {
               icon: DatabaseIcon,
               tile: "bg-surface3 text-mute",
             };
-            const progress = busy[service.id];
+            const progress = busy[definition.package];
             const VisualIcon = visual.icon;
+            const canInstall = !installedNow && Boolean(availableTool) && !catalogError;
             return (
-              <Card key={service.id} className="gap-0 overflow-hidden p-0">
+              <Card key={definition.package} className="gap-0 overflow-hidden p-0">
                 {progress ? (
                   <div
                     role="progressbar"
-                    aria-label={`Installing ${service.type}`}
+                    aria-label={`Installing ${definition.label}`}
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={progress.percent}
@@ -257,29 +353,44 @@ export function ServicesPage({
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="text-[14px] font-bold tracking-tight">
-                      {service.type}{" "}
+                      {definition.label}{" "}
                       <span className="font-mono text-[12px] font-medium text-mute">
-                        {service.version}
+                        {service.version || "available"}
                       </span>
                     </div>
                     <div className="mt-1">
-                      {running ? (
-                        <StatusPill tone="ok" live>
-                          Running
-                        </StatusPill>
+                      {installedNow ? (
+                        running ? (
+                          <StatusPill tone="ok" live>
+                            Running
+                          </StatusPill>
+                        ) : (
+                          <StatusPill tone="mute">Stopped</StatusPill>
+                        )
                       ) : (
-                        <StatusPill tone="mute">Stopped</StatusPill>
+                        <StatusPill tone={availableTool ? "info" : "mute"}>
+                          {availableTool ? "Available" : "Catalog only"}
+                        </StatusPill>
                       )}
+                    </div>
+                    <div className="mt-1 text-[11px] text-mute">
+                      {installedNow
+                        ? definition.note
+                        : availableTool
+                          ? `Signed catalog · ${availableTool.version}`
+                          : "Declared by devenv — signed artifacts pending"}
                     </div>
                   </div>
                   <div className="flex flex-wrap justify-end gap-1">
                     <Button
                       variant={running ? "outline" : "default"}
                       size="sm"
+                      disabled={!installedNow}
+                      title={installedNow ? undefined : "Install this service first"}
                       onClick={() => {
                         onToggle(service.id);
                         toast.success(
-                          `${service.type} ${running ? "stopped" : "running"}.`,
+                          `${definition.label} ${running ? "stopped" : "running"}.`,
                         );
                       }}
                     >
@@ -293,12 +404,12 @@ export function ServicesPage({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`Restart ${service.type}`}
+                      aria-label={`Restart ${definition.label}`}
                       disabled={!running}
                       onClick={() => {
                         onToggle(service.id);
                         window.setTimeout(() => onToggle(service.id), 350);
-                        toast.success(`${service.type} restarted.`);
+                        toast.success(`${definition.label} restarted.`);
                       }}
                     >
                       <RotateCwIcon />
@@ -306,15 +417,16 @@ export function ServicesPage({
                     <Button
                       variant="ghost"
                       size="icon-sm"
-                      aria-label={`Configure ${service.type}`}
+                      aria-label={`Configure ${definition.label}`}
                       onClick={() => {
                         void window.lair.devenv
-                          .setup(service.type.toLowerCase())
+                          .setup(definition.package)
                           .then((result) => {
                             if (!result.ok) {
                               toast.error(result.stderr || "Setup failed.");
                             } else {
-                              toast.success(`${service.type} setup completed.`);
+                              toast.success(`${definition.label} setup completed.`);
+                              onInstalled();
                             }
                           });
                       }}
@@ -325,11 +437,12 @@ export function ServicesPage({
                       variant="ghost"
                       size="icon-sm"
                       className="hover:text-bad"
-                      aria-label={`Delete ${service.type} data`}
+                      aria-label={`Remove ${definition.label}`}
+                      disabled={!installedNow}
                       onClick={() => {
-                        if (!window.confirm(`Eliminar ${service.type} de la lista?`)) return;
+                        if (!window.confirm(`Remove ${definition.label} from the list?`)) return;
                         onRemove(service.id);
-                        toast.warning(`${service.type} removed.`);
+                        toast.warning(`${definition.label} removed.`);
                       }}
                     >
                       <Trash2Icon />
@@ -357,8 +470,15 @@ export function ServicesPage({
                   <Button
                     variant="outline"
                     size="sm"
-                    disabled={Boolean(progress)}
-                    onClick={() => void installService(service)}
+                    disabled={!canInstall || Boolean(progress)}
+                    title={
+                      installedNow
+                        ? "Already installed"
+                        : availableTool
+                          ? undefined
+                          : "Not published in the signed catalog"
+                    }
+                    onClick={() => void installService(row)}
                   >
                     {progress ? (
                       <Loader2Icon className="animate-spin" data-icon="inline-start" />

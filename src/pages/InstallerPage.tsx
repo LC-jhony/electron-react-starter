@@ -193,11 +193,17 @@ export function InstallerApp() {
     setRunningAll(true);
     await prepareLair();
     await prepare();
+    const failed: string[] = [];
     for (const item of ESSENTIALS) {
-      if (!isInstalled(item)) await install(item);
+      if (!(await isInstalled(item)) && !(await install(item))) failed.push(item.label);
     }
     setRunningAll(false);
-    toast.success("Setup finished. Check the log for details.");
+    if (failed.length === 0) {
+      toast.success("Setup finished. Opening Lair…");
+      await finish();
+    } else {
+      toast.error(`Setup finished with ${failed.length} error(s). Check the log.`);
+    }
   };
 
   const finish = async () => {
@@ -388,6 +394,15 @@ export function InstallerApp() {
                   <span className="ml-auto font-mono text-[10px] font-normal text-mute">
                     {logs.length} lines
                   </span>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-[10px]"
+                    disabled={logs.length === 0}
+                    onClick={() => setLogs([])}
+                  >
+                    Clear
+                  </Button>
                 </div>
                 <div
                   className="console-scroll h-56 overflow-y-auto p-3 font-mono text-[11px] leading-[1.7]"

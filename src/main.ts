@@ -1252,7 +1252,20 @@ app.whenReady().then(() => {
 
   // In production, check for updates on startup (after showing the window).
   if (env !== "development") {
-    setTimeout(() => autoUpdater.checkForUpdates(), 10_000);
+    // Do not ask electron-updater to check a repo with no published release:
+    // it logs an error on every start. Probe the feed first, silently.
+    setTimeout(() => {
+      void (async () => {
+        try {
+          const feed = await fetch("https://github.com/LC-jhony/lair/releases.atom", {
+            signal: AbortSignal.timeout(5_000),
+          });
+          if (feed.ok) await autoUpdater.checkForUpdates();
+        } catch {
+          // No feed or no network: updates are optional.
+        }
+      })();
+    }, 10_000);
   }
 
   app.on("activate", () => {
