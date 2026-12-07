@@ -159,7 +159,21 @@ export function ServicesPage({
         ? ["services", "install", name, version]
         : ["services", "install", name];
       const result = await window.lair.run("lair", args);
-      if (result.ok) {
+      const installedNow = await window.lair
+        .run("lair", ["status", "--json"])
+        .then((status) => {
+          if (!status.ok) return false;
+          try {
+            const data = JSON.parse(status.stdout) as {
+              services?: Record<string, { installed?: unknown[] }>;
+            };
+            return (data.services?.[name]?.installed?.length ?? 0) > 0;
+          } catch {
+            return false;
+          }
+        })
+        .catch(() => false);
+      if (installedNow) {
         toast.success(
           `${row.definition.label}${version ? ` ${version}` : ""} installed.`,
         );
