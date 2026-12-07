@@ -16,7 +16,10 @@ import { PhpPage } from "@/pages/PhpPage";
 import { ServicesPage } from "@/pages/ServicesPage";
 import { SitesPage } from "@/pages/SitesPage";
 import { TerminalPage } from "@/pages/TerminalPage";
-import { installedServices } from "@/data/catalog";
+import {
+  installedServices,
+  installedServicesFromLairStatus,
+} from "@/data/catalog";
 import { type NavPage, type Service } from "@/data/lair";
 
 function PageContent({
@@ -124,20 +127,31 @@ export default function App() {
   };
 
   const refreshServices = useCallback(async () => {
+    const next = new Map<string, Service>();
     try {
       const tools = await window.lair.devenv.installed();
-      const next = installedServices(tools);
-      setServices((previous) =>
-        next.map((service) => {
-          const old = previous.find((item) => item.id === service.id);
-          return old
-            ? { ...service, status: old.status, startedAt: old.startedAt }
-            : service;
-        }),
-      );
+      for (const service of installedServices(tools)) next.set(service.id, service);
     } catch {
-      // Keep the current list when devenv state cannot be read.
+      // Keep whatever the CLI reports below.
     }
+    try {
+      const status = await window.lair.run("lair", ["status", "--json"]);
+      if (status.ok) {
+        for (const service of installedServicesFromLairStatus(status.stdout)) {
+          next.set(service.id, service);
+        }
+      }
+    } catch {
+      // Keep the devenv-derived list.
+    }
+    setServices((previous) =>
+      [...next.values()].map((service) => {
+        const old = previous.find((item) => item.id === service.id);
+        return old
+          ? { ...service, status: old.status, startedAt: old.startedAt }
+          : service;
+      }),
+    );
   }, []);
 
   useEffect(() => {

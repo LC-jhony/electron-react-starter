@@ -159,6 +159,44 @@ export const DECLARED_TOOL_VERSIONS: LairToolVersion[] = [
   ...["2"].map((version) => declared("caddy", version)),
 ];
 
+/** Services installed by the Go CLI (`lair services install <id>`). */
+export function installedServicesFromLairStatus(raw: string): Service[] {
+  const data = JSON.parse(raw) as {
+    services?: Record<
+      string,
+      {
+        installed?: unknown[];
+        active?: string;
+        port?: number;
+        running?: boolean;
+      }
+    >;
+  };
+  const result: Service[] = [];
+  for (const [id, info] of Object.entries(data.services ?? {})) {
+    const installed = (info.installed ?? []).map((value) => String(value));
+    if (installed.length === 0) continue;
+    const definition = serviceDefinition(id);
+    if (!definition) continue;
+    const version =
+      info.active && installed.includes(info.active)
+        ? info.active
+        : installed[installed.length - 1];
+    result.push({
+      id: definition.package,
+      type: definition.label,
+      version,
+      category: definition.category,
+      port: info.port || definition.port,
+      status: info.running ? "running" : "stopped",
+      startedAt: 0,
+      stats: [{ label: "Versions", value: installed.join(", ") }],
+      connection: definition.connection,
+    });
+  }
+  return result;
+}
+
 /**
  * Adds declared versions that the signed catalog does not publish yet.
  * A declared line is considered covered when the catalog has that exact

@@ -142,20 +142,32 @@ export function ServicesPage({
   );
 
   const installService = async (row: ServiceRow) => {
-    const target = row.availableTool;
-    if (!target) return;
     const name = row.definition.package;
+    const version = row.availableTool?.version;
     setBusy((previous) => ({
       ...previous,
-      [name]: { package: name, version: target.version, phase: "manifest", percent: 4 },
+      [name]: {
+        package: name,
+        version: version ?? "",
+        phase: "manifest",
+        percent: 8,
+        detail: "Installing with the Lair CLI",
+      },
     }));
     try {
-      const result = await window.lair.devenv.install(name, target.version, "stable");
+      const args = version
+        ? ["services", "install", name, version]
+        : ["services", "install", name];
+      const result = await window.lair.run("lair", args);
       if (result.ok) {
-        toast.success(`${row.definition.label} ${target.version} installed.`);
+        toast.success(
+          `${row.definition.label}${version ? ` ${version}` : ""} installed.`,
+        );
         onInstalled();
       } else {
-        toast.error(result.error ?? "Install failed.");
+        toast.error(
+          (result.stderr || result.stdout || "Install failed.").slice(0, 500),
+        );
       }
     } catch (cause) {
       toast.error(cause instanceof Error ? cause.message : "Install failed.");
@@ -294,7 +306,7 @@ export function ServicesPage({
 
       {catalogError ? (
         <div className="mb-4 rounded-lg border border-warn/25 bg-warn/5 px-4 py-2 text-[11.5px] text-warn">
-          {catalogError} · installs are unavailable until the signed catalog loads.
+          {catalogError} · version hints are unavailable; installs still work through the Lair CLI.
         </div>
       ) : null}
 
@@ -324,7 +336,7 @@ export function ServicesPage({
             };
             const progress = busy[definition.package];
             const VisualIcon = visual.icon;
-            const canInstall = !installedNow && Boolean(availableTool) && !catalogError;
+            const canInstall = !installedNow && !Boolean(progress);
             return (
               <Card key={definition.package} className="gap-0 overflow-hidden p-0">
                 {progress ? (
@@ -368,9 +380,7 @@ export function ServicesPage({
                           <StatusPill tone="mute">Stopped</StatusPill>
                         )
                       ) : (
-                        <StatusPill tone={availableTool ? "info" : "mute"}>
-                          {availableTool ? "Available" : "Catalog only"}
-                        </StatusPill>
+                        <StatusPill tone="info">Installable</StatusPill>
                       )}
                     </div>
                     <div className="mt-1 text-[11px] text-mute">
@@ -378,7 +388,7 @@ export function ServicesPage({
                         ? definition.note
                         : availableTool
                           ? `Signed catalog · ${availableTool.version}`
-                          : "Declared by devenv — signed artifacts pending"}
+                          : "Install with the Lair CLI"}
                     </div>
                   </div>
                   <div className="flex flex-wrap justify-end gap-1">
@@ -474,9 +484,7 @@ export function ServicesPage({
                     title={
                       installedNow
                         ? "Already installed"
-                        : availableTool
-                          ? undefined
-                          : "Not published in the signed catalog"
+                        : `Install ${definition.label} with the Lair CLI`
                     }
                     onClick={() => void installService(row)}
                   >
